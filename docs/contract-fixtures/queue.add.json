@@ -1,0 +1,37 @@
+{
+  "cmd": "queue.add",
+  "cases": [
+    {
+      "name": "add",
+      "args": {
+        "selection": {
+          "ids": [
+            1,
+            2
+          ]
+        }
+      },
+      "ok": {
+        "queued": 2,
+        "skipped": 0
+      }
+    },
+    {
+      "name": "force",
+      "args": {
+        "selection": {
+          "all_matching": {
+            "statuses": [
+              "outdated"
+            ]
+          }
+        },
+        "force": true
+      },
+      "ok": {
+        "queued": 1,
+        "skipped": 0
+      }
+    }
+  ]
+}

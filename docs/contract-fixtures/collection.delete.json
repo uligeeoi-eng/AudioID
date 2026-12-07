@@ -1,0 +1,27 @@
+{
+  "cmd": "collection.delete",
+  "cases": [
+    {
+      "name": "only",
+      "args": {
+        "id": 1,
+        "mode": "collection_only"
+      },
+      "ok": {
+        "deleted_tracks": 0,
+        "kept_tracks": 60
+      }
+    },
+    {
+      "name": "with_tracks",
+      "args": {
+        "id": 1,
+        "mode": "with_tracks"
+      },
+      "ok": {
+        "deleted_tracks": 40,
+        "kept_tracks": 20
+      }
+    }
+  ]
+}

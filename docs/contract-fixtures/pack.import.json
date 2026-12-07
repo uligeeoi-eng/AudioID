@@ -1,0 +1,35 @@
+{
+  "cmd": "pack.import",
+  "cases": [
+    {
+      "name": "new_library",
+      "args": {},
+      "ok": {
+        "collection": {
+          "id": 3,
+          "name": "Імпортована бібліотека"
+        },
+        "added": 3,
+        "already_present": 1,
+        "rejected": [
+          {
+            "name": "Old_track.mp3",
+            "code": "E_CORRUPT"
+          }
+        ]
+      }
+    },
+    {
+      "name": "incompatible",
+      "args": {},
+      "err": {
+        "code": "E_PACK_INCOMPATIBLE",
+        "retryable": false,
+        "details": {}
+      },
+      "scenario": {
+        "pack_error": "incompatible"
+      }
+    }
+  ]
+}

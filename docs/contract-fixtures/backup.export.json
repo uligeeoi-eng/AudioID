@@ -1,0 +1,13 @@
+{
+  "cmd": "backup.export",
+  "cases": [
+    {
+      "name": "export",
+      "args": {},
+      "ok": {
+        "bytes": 1200000,
+        "tracks": 128
+      }
+    }
+  ]
+}

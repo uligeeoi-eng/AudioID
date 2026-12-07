@@ -1,0 +1,162 @@
+{
+  "library.changed": {
+    "reliable": true,
+    "data": {
+      "rev": 12,
+      "reason": "import",
+      "ids?": [
+        1,
+        2
+      ]
+    }
+  },
+  "collection.changed": {
+    "reliable": true,
+    "data": {}
+  },
+  "history.changed": {
+    "reliable": true,
+    "data": {}
+  },
+  "settings.changed": {
+    "reliable": true,
+    "data": {
+      "values": {
+        "listen.window_s": 8
+      }
+    }
+  },
+  "system.warning": {
+    "reliable": true,
+    "data": {
+      "code": "W_THERMAL",
+      "active": true,
+      "message?": "thermal severe"
+    }
+  },
+  "queue.item": {
+    "reliable": true,
+    "data": {
+      "id": 42,
+      "status": "compiled",
+      "error_code?": null,
+      "duration_ms?": 187400
+    }
+  },
+  "queue.finished": {
+    "reliable": true,
+    "data": {
+      "done": 9,
+      "failed": 1,
+      "skipped": 0,
+      "elapsed_ms": 120000
+    }
+  },
+  "listen.match": {
+    "reliable": true,
+    "data": {
+      "history_id": 7,
+      "track_id": 42,
+      "name": "Track_01.mp3",
+      "score": 37,
+      "position_ms": 31000,
+      "ts_ms": 1764582000000,
+      "notify": true
+    }
+  },
+  "queue.state": {
+    "reliable": false,
+    "data": {
+      "state": "running",
+      "total": 10,
+      "done": 3,
+      "failed": 1,
+      "skipped": 0,
+      "remaining": 6,
+      "current": {
+        "id": 42,
+        "name": "Track_01.mp3",
+        "pct": 0.5
+      },
+      "started_at_ms": 1764582000000,
+      "eta_ms": 150000
+    }
+  },
+  "queue.progress": {
+    "reliable": false,
+    "data": {
+      "id": 42,
+      "pct": 0.5,
+      "elapsed_ms": 1200
+    }
+  },
+  "listen.state": {
+    "reliable": false,
+    "data": {
+      "state": "listening",
+      "since_ms": 1764582000000,
+      "window_ms": 10000,
+      "listened_ms": 2500,
+      "pause_left_ms": null,
+      "level_db": -42.5,
+      "confidence": 0.35,
+      "now_playing": {
+        "track_id": 42,
+        "name": "Track_01.mp3",
+        "position_ms": 31000
+      },
+      "degraded": [
+        "W_MIC_CLIPPING"
+      ],
+      "index": {
+        "tracks": 118,
+        "entries": 950000
+      },
+      "error": null
+    }
+  },
+  "listen.level": {
+    "reliable": false,
+    "data": {
+      "db": -42.5
+    }
+  },
+  "index.progress": {
+    "reliable": false,
+    "data": {
+      "phase": "building",
+      "pct": 50
+    }
+  },
+  "import.progress": {
+    "reliable": false,
+    "data": {
+      "phase": "scanning",
+      "done": 5,
+      "total": 20
+    }
+  },
+  "pack.progress": {
+    "reliable": false,
+    "data": {
+      "phase": "export",
+      "done": 5,
+      "total": 20
+    }
+  },
+  "perm.changed": {
+    "reliable": false,
+    "kotlin": true,
+    "data": {
+      "record_audio": true,
+      "notifications": true
+    }
+  },
+  "app.navigate": {
+    "reliable": false,
+    "kotlin": true,
+    "data": {
+      "screen": "history"
+    }
+  }
+}

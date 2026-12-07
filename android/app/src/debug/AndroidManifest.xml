@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Stand-alone UI host on FakeCoreApi (no Rust). Not a launcher entry; start it with:
+             adb shell am start -n com.audioid.app/com.audioid.app.debug.DebugActivity -e mock default (string extra) -->
+        <activity
+            android:name="com.audioid.app.debug.DebugActivity"
+            android:exported="true"
+            android:theme="@style/Theme.AudioId" />
+    </application>
+</manifest>

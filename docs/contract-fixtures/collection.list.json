@@ -1,0 +1,25 @@
+{
+  "cmd": "collection.list",
+  "cases": [
+    {
+      "name": "list",
+      "args": {},
+      "ok": {
+        "all": {
+          "track_count": 128,
+          "compiled_count": 118
+        },
+        "collections": [
+          {
+            "id": 1,
+            "name": "Вечірка",
+            "track_count": 120,
+            "compiled_count": 118,
+            "exclusive_count": 100,
+            "created_at_ms": 1764495600000
+          }
+        ]
+      }
+    }
+  ]
+}

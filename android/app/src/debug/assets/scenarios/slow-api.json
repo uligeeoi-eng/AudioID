@@ -1,0 +1,1 @@
+{ "name": "slow-api", "tracks": 300, "latency_ms": 1000, "latency_jitter_ms": 2000, "perm": "granted" }

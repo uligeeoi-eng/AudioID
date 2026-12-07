@@ -1,0 +1,14 @@
+{
+  "cmd": "library.scan_sources",
+  "cases": [
+    {
+      "name": "scan",
+      "args": {},
+      "ok": {
+        "checked": 128,
+        "missing": 2,
+        "changed": 1
+      }
+    }
+  ]
+}

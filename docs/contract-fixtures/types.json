@@ -1,0 +1,92 @@
+{
+  "track_row": {
+    "id": 42,
+    "name": "Track_01.mp3",
+    "size": 4800000,
+    "duration_ms": 187400,
+    "duration_exact": true,
+    "status": "compiled",
+    "outdated_reason": null,
+    "error_code": null,
+    "compiled_at_ms": 1764582000000,
+    "added_at_ms": 1764495600000,
+    "source_ok": true,
+    "dup": {
+      "kind": null,
+      "of_id": null
+    },
+    "warn_flags": 0
+  },
+  "collection_row": {
+    "id": 1,
+    "name": "Вечірка",
+    "track_count": 120,
+    "compiled_count": 118,
+    "exclusive_count": 100,
+    "created_at_ms": 1764495600000
+  },
+  "queue_state": {
+    "state": "running",
+    "total": 10,
+    "done": 3,
+    "failed": 1,
+    "skipped": 0,
+    "remaining": 6,
+    "current": {
+      "id": 42,
+      "name": "Track_01.mp3",
+      "pct": 0.5
+    },
+    "started_at_ms": 1764582000000,
+    "eta_ms": 150000
+  },
+  "listen_state": {
+    "state": "listening",
+    "since_ms": 1764582000000,
+    "window_ms": 10000,
+    "listened_ms": 2500,
+    "pause_left_ms": null,
+    "level_db": -42.5,
+    "confidence": 0.35,
+    "now_playing": {
+      "track_id": 42,
+      "name": "Track_01.mp3",
+      "position_ms": 31000
+    },
+    "degraded": [
+      "W_MIC_CLIPPING"
+    ],
+    "index": {
+      "tracks": 118,
+      "entries": 950000
+    },
+    "error": null
+  },
+  "history_row": {
+    "id": 7,
+    "ts_ms": 1764582000000,
+    "track_id": 42,
+    "name": "Track_01.mp3",
+    "score": 37,
+    "position_ms": 31000
+  },
+  "selection_ids": {
+    "ids": [
+      42,
+      43
+    ]
+  },
+  "selection_all_matching": {
+    "all_matching": {
+      "q": "track",
+      "statuses": [
+        "compiled"
+      ],
+      "dup_only": false,
+      "collection_id": 1
+    },
+    "except_ids": [
+      42
+    ]
+  }
+}

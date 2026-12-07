@@ -1,0 +1,46 @@
+{
+  "cmd": "collection.rename",
+  "cases": [
+    {
+      "name": "rename",
+      "args": {
+        "id": 1,
+        "name": "Інша"
+      },
+      "ok": {
+        "collection": {
+          "id": 1,
+          "name": "Вечірка",
+          "track_count": 120,
+          "compiled_count": 118,
+          "exclusive_count": 100,
+          "created_at_ms": 1764495600000
+        }
+      }
+    },
+    {
+      "name": "not_found",
+      "args": {
+        "id": 999,
+        "name": "x"
+      },
+      "err": {
+        "code": "E_NOT_FOUND",
+        "retryable": false,
+        "details": {}
+      }
+    },
+    {
+      "name": "exists",
+      "args": {
+        "id": 1,
+        "name": "ДОРОГА"
+      },
+      "err": {
+        "code": "E_NAME_EXISTS",
+        "retryable": false,
+        "details": {}
+      }
+    }
+  ]
+}

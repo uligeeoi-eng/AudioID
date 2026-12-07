@@ -1,0 +1,24 @@
+{
+  "cmd": "queue.resume",
+  "cases": [
+    {
+      "name": "state",
+      "args": {},
+      "ok": {
+        "state": "running",
+        "total": 10,
+        "done": 3,
+        "failed": 1,
+        "skipped": 0,
+        "remaining": 6,
+        "current": {
+          "id": 42,
+          "name": "Track_01.mp3",
+          "pct": 0.5
+        },
+        "started_at_ms": 1764582000000,
+        "eta_ms": 150000
+      }
+    }
+  ]
+}

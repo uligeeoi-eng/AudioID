@@ -1,0 +1,27 @@
+[package]
+name = "audioid-core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# D-33: every dependency has default-features = false + only the features we need.
+[dependencies]
+symphonia = { version = "0.5.4", default-features = false, features = ["mp3"] }   # MPL-2.0
+realfft = "3.3"
+serde_json = { version = "1", default-features = false, features = ["std"] }
+crossbeam-channel = { version = "0.5", default-features = false, features = ["std"] }
+parking_lot = "0.12"
+memmap2 = "0.9"
+bytemuck = "1"
+xxhash-rust = { version = "0.8", default-features = false, features = ["xxh3"] }
+crc32fast = { version = "1", default-features = false, features = ["std"] }
+log = { version = "0.4", features = ["std"] }          # set_boxed_logger (logging.rs) needs `std`
+rusqlite = { version = "0.31", features = ["bundled"] }      # bundled is mandatory: VACUUM INTO needs SQLite >= 3.27 (02 §1)
+serde = { version = "1", default-features = false, features = ["std", "derive"] }
+zip = { version = "0.6", default-features = false, features = ["deflate"] }
+unicode-normalization = "0.1"
+libc = { version = "0.2", default-features = false }        # statvfs for free-space checks
+
+[dev-dependencies]
+tempfile = "3"
+proptest = "1"

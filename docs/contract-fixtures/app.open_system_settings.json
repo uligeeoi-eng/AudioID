@@ -1,0 +1,12 @@
+{
+  "cmd": "app.open_system_settings",
+  "cases": [
+    {
+      "name": "battery",
+      "args": {
+        "target": "battery"
+      },
+      "ok": {}
+    }
+  ]
+}

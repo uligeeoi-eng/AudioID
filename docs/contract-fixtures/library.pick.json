@@ -1,0 +1,58 @@
+{
+  "cmd": "library.pick",
+  "cases": [
+    {
+      "name": "pick",
+      "args": {
+        "mode": "files"
+      },
+      "ok": {
+        "picked": 20,
+        "added": 18,
+        "duplicate_uri": 1,
+        "suspected_dup": 1,
+        "rejected": [
+          {
+            "name": "Notes.txt",
+            "code": "E_NOT_MP3"
+          }
+        ],
+        "staged": 0,
+        "linked_existing": 0
+      }
+    },
+    {
+      "name": "pick_in_collection",
+      "args": {
+        "mode": "folder",
+        "collection_id": 1
+      },
+      "ok": {
+        "picked": 20,
+        "added": 18,
+        "duplicate_uri": 1,
+        "suspected_dup": 1,
+        "rejected": [
+          {
+            "name": "Notes.txt",
+            "code": "E_NOT_MP3"
+          }
+        ],
+        "staged": 0,
+        "linked_existing": 0
+      }
+    },
+    {
+      "name": "missing_collection",
+      "args": {
+        "mode": "files",
+        "collection_id": 999
+      },
+      "err": {
+        "code": "E_NOT_FOUND",
+        "retryable": false,
+        "details": {}
+      }
+    }
+  ]
+}

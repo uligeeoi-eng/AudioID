@@ -1,0 +1,13 @@
+{
+  "cmd": "backup.import",
+  "cases": [
+    {
+      "name": "import",
+      "args": {},
+      "ok": {
+        "tracks": 128,
+        "sources_missing": 2
+      }
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "cmd": "history.clear",
+  "cases": [
+    {
+      "name": "clear",
+      "args": {},
+      "ok": {
+        "deleted": 1
+      }
+    }
+  ]
+}

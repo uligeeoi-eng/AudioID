@@ -1,0 +1,13 @@
+{
+  "cmd": "library.scan_duplicates",
+  "cases": [
+    {
+      "name": "scan",
+      "args": {},
+      "ok": {
+        "groups": 1,
+        "members": 2
+      }
+    }
+  ]
+}

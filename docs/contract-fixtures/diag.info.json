@@ -1,0 +1,26 @@
+{
+  "cmd": "diag.info",
+  "cases": [
+    {
+      "name": "info",
+      "args": {},
+      "ok": {
+        "versions": {
+          "app": "1.0.0",
+          "algo": 1
+        },
+        "free_storage_bytes": 12400000000,
+        "abi": "arm64-v8a",
+        "thermal": "none",
+        "battery_optimized": true,
+        "last_exit_reasons": [],
+        "cpu": {
+          "abi": "arm64-v8a",
+          "features": [
+            "neon"
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,149 @@
+{
+  "cmd": "library.list",
+  "cases": [
+    {
+      "name": "page",
+      "args": {
+        "sort": {
+          "key": "name",
+          "dir": "asc"
+        },
+        "offset": 0,
+        "limit": 100
+      },
+      "ok": {
+        "total": 128,
+        "rows": [
+          {
+            "id": 42,
+            "name": "Track_01.mp3",
+            "size": 4800000,
+            "duration_ms": 187400,
+            "duration_exact": true,
+            "status": "compiled",
+            "outdated_reason": null,
+            "error_code": null,
+            "compiled_at_ms": 1764582000000,
+            "added_at_ms": 1764495600000,
+            "source_ok": true,
+            "dup": {
+              "kind": null,
+              "of_id": null
+            },
+            "warn_flags": 0
+          },
+          {
+            "id": 43,
+            "name": "Track_01.mp3",
+            "size": 4800000,
+            "duration_ms": 187400,
+            "duration_exact": false,
+            "status": "failed",
+            "outdated_reason": null,
+            "error_code": "E_NO_FEATURES",
+            "compiled_at_ms": null,
+            "added_at_ms": 1764495600000,
+            "source_ok": true,
+            "dup": {
+              "kind": null,
+              "of_id": null
+            },
+            "warn_flags": 0
+          },
+          {
+            "id": 44,
+            "name": "Track_01.mp3",
+            "size": 4800000,
+            "duration_ms": 187400,
+            "duration_exact": true,
+            "status": "outdated",
+            "outdated_reason": "file_changed",
+            "error_code": null,
+            "compiled_at_ms": 1764582000000,
+            "added_at_ms": 1764495600000,
+            "source_ok": true,
+            "dup": {
+              "kind": null,
+              "of_id": null
+            },
+            "warn_flags": 0
+          },
+          {
+            "id": 45,
+            "name": "Track_01.mp3",
+            "size": 4800000,
+            "duration_ms": 187400,
+            "duration_exact": true,
+            "status": "compiled",
+            "outdated_reason": null,
+            "error_code": null,
+            "compiled_at_ms": 1764582000000,
+            "added_at_ms": 1764495600000,
+            "source_ok": false,
+            "dup": {
+              "kind": "exact",
+              "of_id": 42
+            },
+            "warn_flags": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "filtered",
+      "args": {
+        "q": "track",
+        "statuses": [
+          "compiled"
+        ],
+        "dup_only": false,
+        "collection_id": 1,
+        "sort": {
+          "key": "added_at",
+          "dir": "desc"
+        },
+        "offset": 0,
+        "limit": 50
+      },
+      "ok": {
+        "total": 1,
+        "rows": [
+          {
+            "id": 42,
+            "name": "Track_01.mp3",
+            "size": 4800000,
+            "duration_ms": 187400,
+            "duration_exact": true,
+            "status": "compiled",
+            "outdated_reason": null,
+            "error_code": null,
+            "compiled_at_ms": 1764582000000,
+            "added_at_ms": 1764495600000,
+            "source_ok": true,
+            "dup": {
+              "kind": null,
+              "of_id": null
+            },
+            "warn_flags": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "limit_too_big",
+      "args": {
+        "sort": {
+          "key": "name",
+          "dir": "asc"
+        },
+        "offset": 0,
+        "limit": 201
+      },
+      "err": {
+        "code": "E_BAD_REQUEST",
+        "retryable": false,
+        "details": {}
+      }
+    }
+  ]
+}

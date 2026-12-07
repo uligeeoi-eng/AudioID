@@ -1,0 +1,15 @@
+[package]
+name = "audioid-cli"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+audioid-core = { path = "../../crates/audioid-core" }
+clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
+anyhow = "1"
+hound = "3.5"
+realfft = "3.3"
+serde = { version = "1", default-features = false, features = ["std", "derive"] }
+serde_json = { version = "1", default-features = false, features = ["std"] }
+crossbeam-channel = { version = "0.5", default-features = false, features = ["std"] }

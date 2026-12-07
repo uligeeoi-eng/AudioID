@@ -1,0 +1,43 @@
+{
+  "cmd": "collection.create",
+  "cases": [
+    {
+      "name": "create",
+      "args": {
+        "name": "Нова"
+      },
+      "ok": {
+        "collection": {
+          "id": 1,
+          "name": "Вечірка",
+          "track_count": 120,
+          "compiled_count": 118,
+          "exclusive_count": 100,
+          "created_at_ms": 1764495600000
+        }
+      }
+    },
+    {
+      "name": "exists",
+      "args": {
+        "name": "вечірка"
+      },
+      "err": {
+        "code": "E_NAME_EXISTS",
+        "retryable": false,
+        "details": {}
+      }
+    },
+    {
+      "name": "bad_name",
+      "args": {
+        "name": ""
+      },
+      "err": {
+        "code": "E_BAD_REQUEST",
+        "retryable": false,
+        "details": {}
+      }
+    }
+  ]
+}

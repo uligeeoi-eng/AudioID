@@ -1,0 +1,16 @@
+{
+  "cmd": "library.import",
+  "cases": [
+    {
+      "name": "internal_rejected",
+      "args": {
+        "items": []
+      },
+      "err": {
+        "code": "E_UNKNOWN_CMD",
+        "retryable": false,
+        "details": {}
+      }
+    }
+  ]
+}

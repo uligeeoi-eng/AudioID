@@ -1,0 +1,1 @@
+{ "name": "warnings", "tracks": 80, "warnings": ["W_MIC_SILENCED","W_MIC_CLIPPING","W_THERMAL","W_STORAGE_LOW","W_NOTIF_DENIED","W_INDEX_STALE","W_BATTERY_OPT"], "perm": "granted" }

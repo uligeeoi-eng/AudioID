@@ -1,0 +1,69 @@
+package com.audioid.app.ui.model
+
+import androidx.compose.runtime.Immutable
+import org.json.JSONObject
+
+/** Setting keys (00 §7.4). */
+object SettingKeys {
+    const val WINDOW_S = "listen.window_s"
+    const val PAUSE_S = "listen.pause_s"
+    const val SENSITIVITY = "listen.sensitivity"
+    const val REPEAT_GUARD = "listen.repeat_guard"
+    const val ENERGY_GATE = "listen.energy_gate"
+    const val AUTO_STOP_MIN = "listen.auto_stop_min"
+    const val CONCURRENCY = "compile.concurrency"
+    const val ONLY_CHARGING = "compile.only_charging"
+    const val AUTO_DUP_SCAN = "compile.auto_dup_scan"
+    const val NOTIFY_RECOGNITION = "notify.on_recognition"
+    const val NOTIFY_COMPILE_DONE = "notify.on_compile_done"
+    const val HISTORY_MAX_ROWS = "history.max_rows"
+    const val THEME = "ui.theme"
+}
+
+@Immutable
+data class IntRangeSpec(val min: Int, val max: Int)
+
+/** `settings.get` / `settings.changed`: values, defaults and ranges all come from the core. */
+@Immutable
+data class SettingsState(
+    val values: Map<String, Any?> = emptyMap(),
+    val defaults: Map<String, Any?> = emptyMap(),
+    val ranges: Map<String, IntRangeSpec> = emptyMap(),
+) {
+    fun int(key: String, fallback: Int = 0): Int = (values[key] as? Number)?.toInt() ?: (defaults[key] as? Number)?.toInt() ?: fallback
+    fun bool(key: String, fallback: Boolean = false): Boolean = values[key] as? Boolean ?: defaults[key] as? Boolean ?: fallback
+    fun str(key: String, fallback: String = ""): String = values[key] as? String ?: defaults[key] as? String ?: fallback
+    fun range(key: String, fMin: Int, fMax: Int): IntRangeSpec = ranges[key] ?: IntRangeSpec(fMin, fMax)
+    fun withValues(v: Map<String, Any?>) = copy(values = values + v)
+
+    companion object {
+        val EMPTY = SettingsState()
+
+        private fun JSONObject?.toMap(): Map<String, Any?> {
+            if (this == null) return emptyMap()
+            val m = LinkedHashMap<String, Any?>()
+            val it = keys()
+            while (it.hasNext()) { val k = it.next(); m[k] = if (isNull(k)) null else get(k) }
+            return m
+        }
+
+        fun valuesFromJson(o: JSONObject?): Map<String, Any?> = o.toMap()
+
+        fun fromJson(o: JSONObject?): SettingsState {
+            if (o == null) return EMPTY
+            val r = LinkedHashMap<String, IntRangeSpec>()
+            o.optJSONObject("ranges")?.let { ro ->
+                val it = ro.keys()
+                while (it.hasNext()) {
+                    val k = it.next()
+                    val arr = ro.optJSONArray(k)
+                    val obj = ro.optJSONObject(k)
+                    if (arr != null && arr.length() >= 2) r[k] = IntRangeSpec(arr.optInt(0), arr.optInt(1))
+                    else if (obj != null) r[k] = IntRangeSpec(obj.optInt("min"), obj.optInt("max"))
+                }
+            }
+            val values = if (o.has("values")) o.optJSONObject("values").toMap() else o.toMap()
+            return SettingsState(values, o.optJSONObject("defaults").toMap(), r)
+        }
+    }
+}

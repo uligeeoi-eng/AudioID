@@ -1,0 +1,28 @@
+{
+  "cmd": "perm.request",
+  "cases": [
+    {
+      "name": "granted",
+      "args": {
+        "name": "record_audio"
+      },
+      "ok": {
+        "granted": true,
+        "permanently_denied": false
+      }
+    },
+    {
+      "name": "blocked",
+      "args": {
+        "name": "record_audio"
+      },
+      "ok": {
+        "granted": false,
+        "permanently_denied": true
+      },
+      "scenario": {
+        "perm": "blocked"
+      }
+    }
+  ]
+}

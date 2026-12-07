@@ -1,0 +1,12 @@
+{
+  "cmd": "queue.retry_failed",
+  "cases": [
+    {
+      "name": "retry",
+      "args": {},
+      "ok": {
+        "queued": 3
+      }
+    }
+  ]
+}

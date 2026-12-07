@@ -1,0 +1,18 @@
+{
+  "cmd": "queue.remove",
+  "cases": [
+    {
+      "name": "remove",
+      "args": {
+        "selection": {
+          "ids": [
+            1
+          ]
+        }
+      },
+      "ok": {
+        "removed": 1
+      }
+    }
+  ]
+}

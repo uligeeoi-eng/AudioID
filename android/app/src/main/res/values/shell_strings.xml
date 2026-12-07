@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Strings owned by the Android shell (notifications, channels). UI strings live in strings.xml (01 §8). -->
+<resources>
+    <string name="shell_app_name">AudioID</string>
+
+    <string name="shell_channel_recognition">Розпізнавання</string>
+    <string name="shell_channel_listen">Слухання</string>
+    <string name="shell_channel_compile">Компіляція</string>
+    <string name="shell_channel_alerts">Важливі події</string>
+
+    <string name="shell_listen_active">Слухання активне</string>
+    <string name="shell_listen_paused">Пауза</string>
+    <string name="shell_listen_preparing">Підготовка…</string>
+    <string name="shell_action_stop">Зупинити</string>
+
+    <string name="shell_compile_progress">Компіляція %1$d / %2$d</string>
+    <string name="shell_compile_starting">Компіляція…</string>
+    <string name="shell_compile_paused">Призупинено</string>
+    <string name="shell_action_pause">Пауза</string>
+    <string name="shell_action_cancel">Скасувати</string>
+
+    <string name="shell_alert_listen_mic">Слухання зупинено: мікрофон недоступний — торкніться, щоб відновити</string>
+    <string name="shell_alert_listen_error">Слухання зупинено через помилку — торкніться, щоб відновити</string>
+    <string name="shell_alert_compile_timeout">Компіляцію призупинено системою (ліміт часу). Відкрийте застосунок і продовжіть</string>
+    <string name="shell_alert_compile_done">Компіляцію завершено: %1$d готово, %2$d помилок</string>
+    <string name="shell_alert_storage_low">Мало місця на пристрої — компіляцію призупинено</string>
+</resources>

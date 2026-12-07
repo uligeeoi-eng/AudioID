@@ -1,0 +1,12 @@
+{
+  "cmd": "diag.export_logs",
+  "cases": [
+    {
+      "name": "export",
+      "args": {},
+      "ok": {
+        "bytes": 42000
+      }
+    }
+  ]
+}

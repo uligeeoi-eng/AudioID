@@ -1,0 +1,273 @@
+//! Owns the current search index. The index file is derived data: it is rebuilt from the blobs
+//! whenever `library_rev` moves, and a file that fails validation is deleted and rebuilt (02 §7.4).
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::UNIX_EPOCH;
+
+use parking_lot::Mutex;
+use rusqlite::params;
+use serde_json::{json, Value};
+
+use crate::ctx::Ctx;
+use crate::db::tracks::indexable_sql;
+use crate::db::{bump_library_rev, library_rev};
+use crate::error::{ApiError, ErrorCode, Result};
+use crate::events::now_ms;
+use crate::index::build::{build_index, cleanup_old_indexes, index_file_name, BuildTrack};
+use crate::index::mmap::open_index;
+use crate::index::PostingSource;
+use crate::params::ALGO_VERSION;
+
+/// A loaded index with everything the matcher / listen engine needs.
+pub struct LoadedIndex {
+    pub source: Arc<dyn PostingSource>,
+    /// Display names by track id (canonical ids resolve to their own name).
+    pub names: Arc<HashMap<i64, String>>,
+    pub rev: i64,
+    pub tracks: u32,
+    pub entries: u64,
+    pub bytes: u64,
+    pub built_at_ms: i64,
+}
+
+pub struct IndexManager {
+    ctx: Arc<Ctx>,
+    current: Mutex<Option<Arc<LoadedIndex>>>,
+    building: AtomicBool,
+}
+
+struct BuildingGuard<'a>(&'a AtomicBool);
+
+impl Drop for BuildingGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+impl IndexManager {
+    pub fn new(ctx: Arc<Ctx>) -> Self {
+        Self {
+            ctx,
+            current: Mutex::new(None),
+            building: AtomicBool::new(false),
+        }
+    }
+
+    pub fn is_building(&self) -> bool {
+        self.building.load(Ordering::SeqCst)
+    }
+
+    pub fn current(&self) -> Option<Arc<LoadedIndex>> {
+        self.current.lock().clone()
+    }
+
+    /// Is the loaded index built from the current library revision?
+    pub fn is_current(&self) -> bool {
+        let rev = self.ctx.db.read(library_rev).unwrap_or(-1);
+        self.current().is_some_and(|c| c.rev == rev)
+    }
+
+    /// `library.stats.index`.
+    pub fn status(&self) -> Value {
+        let rev = self.ctx.db.read(library_rev).unwrap_or(0);
+        let cur = self.current();
+        let file = self.ctx.paths.index.join(index_file_name(rev as u64));
+        let state = if self.is_building() {
+            "building"
+        } else if cur.as_ref().is_some_and(|c| c.rev == rev) || (cur.is_none() && file.exists()) {
+            "ready"
+        } else if cur.is_some() {
+            "stale"
+        } else {
+            "none"
+        };
+        match &cur {
+            Some(c) => json!({
+                "state": state, "tracks": c.tracks, "entries": c.entries, "bytes": c.bytes, "built_at_ms": c.built_at_ms,
+            }),
+            None => {
+                let (tracks, entries, bytes, built) = peek_file(&file).unwrap_or((0, 0, 0, None));
+                json!({ "state": state, "tracks": tracks, "entries": entries, "bytes": bytes, "built_at_ms": built })
+            }
+        }
+    }
+
+    fn progress(&self, phase: &str, pct: u32) {
+        self.ctx
+            .bus
+            .latest_throttled("index.progress", json!({ "phase": phase, "pct": pct }));
+    }
+
+    /// Returns an index for the current `library_rev`: the loaded one, the file on disk, or a
+    /// fresh build. `force` skips both caches. `E_BUSY` while another build runs.
+    pub fn ensure(&self, force: bool) -> Result<Arc<LoadedIndex>> {
+        if self.building.swap(true, Ordering::SeqCst) {
+            return Err(ApiError::new(
+                ErrorCode::Busy,
+                "an index build is already running",
+            ));
+        }
+        let _guard = BuildingGuard(&self.building);
+
+        for attempt in 0..3 {
+            let rev = self.ctx.db.read(library_rev)?;
+            if !force && attempt == 0 {
+                if let Some(c) = self.current().filter(|c| c.rev == rev) {
+                    return Ok(c);
+                }
+            }
+            let path = self.ctx.paths.index.join(index_file_name(rev as u64));
+            if !(force && attempt == 0) && path.exists() {
+                self.progress("loading", 0);
+                if let Ok(file) = open_index(&path) {
+                    if file.header().library_rev == rev as u64
+                        && file.header().algo_version == ALGO_VERSION
+                    {
+                        let loaded = self.finish_load(file, rev, &path)?;
+                        self.progress("loading", 100);
+                        return Ok(loaded);
+                    }
+                    let _ = std::fs::remove_file(&path);
+                }
+            }
+            match self.build(rev) {
+                Ok(Some(loaded)) => return Ok(loaded),
+                Ok(None) => continue, // unusable blobs were demoted and the revision moved: retry
+                Err(e) => return Err(e),
+            }
+        }
+        Err(ApiError::new(
+            ErrorCode::IndexCorrupt,
+            "the index could not be built",
+        ))
+    }
+
+    fn eligible(&self) -> Result<Vec<BuildTrack>> {
+        self.ctx.db.read(|c| {
+            let mut st = c.prepare(&format!(
+                "SELECT id, dup_group FROM tracks WHERE {} ORDER BY id",
+                indexable_sql()
+            ))?;
+            let rows = st.query_map([], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?))
+            })?;
+            let mut v = Vec::new();
+            for r in rows {
+                let (id, group) = r?;
+                v.push(BuildTrack {
+                    track_id: id,
+                    group_id: group.unwrap_or(0),
+                    blob_path: self.ctx.paths.blob(id),
+                });
+            }
+            Ok(v)
+        })
+    }
+
+    /// `Ok(None)` = some blobs were unusable and have been demoted (`library_rev` moved on).
+    fn build(&self, rev: i64) -> Result<Option<Arc<LoadedIndex>>> {
+        let tracks = self.eligible()?;
+        if tracks.is_empty() {
+            return Err(ApiError::new(
+                ErrorCode::IndexEmpty,
+                "no compiled tracks to index",
+            ));
+        }
+        self.progress("building", 0);
+        let result = build_index(
+            tracks,
+            rev as u64,
+            &self.ctx.paths.index,
+            &self.ctx.paths.tmp,
+            &mut |pct| self.progress("building", pct),
+        )?;
+        if !result.bad_track_ids.is_empty() {
+            self.demote(&result.bad_track_ids)?;
+            let _ = std::fs::remove_file(&result.path);
+            return Ok(None);
+        }
+        let file = open_index(&result.path)?;
+        let loaded = self.finish_load(file, rev, &result.path)?;
+        cleanup_old_indexes(&self.ctx.paths.index, &result.path);
+        self.progress("building", 100);
+        Ok(Some(loaded))
+    }
+
+    /// Unusable blobs → `failed(E_INDEX_CORRUPT)`, no longer indexable; one `library_rev` bump.
+    fn demote(&self, ids: &[i64]) -> Result<()> {
+        self.ctx.db.tx(|tx| {
+            for id in ids {
+                tx.execute(
+                    "UPDATE tracks SET status = 'failed', error_code = ?1, error_message = 'fingerprint file is damaged', \
+                     fp_count = NULL, fp_bytes = NULL, fp_crc32 = NULL, algo_version = NULL, queue_pos = NULL WHERE id = ?2",
+                    params![ErrorCode::IndexCorrupt.as_str(), id],
+                )?;
+            }
+            bump_library_rev(tx)?;
+            Ok(())
+        })?;
+        let rev = self.ctx.db.read(library_rev)?;
+        self.ctx.bus.library_changed(rev, "compile", ids);
+        Ok(())
+    }
+
+    fn finish_load(
+        &self,
+        file: crate::index::format::IndexFile<crate::index::mmap::MappedFile>,
+        rev: i64,
+        path: &std::path::Path,
+    ) -> Result<Arc<LoadedIndex>> {
+        let hdr = *file.header();
+        let names: HashMap<i64, String> = self.ctx.db.read(|c| {
+            let mut st = c.prepare("SELECT id, display_name FROM tracks")?;
+            let rows = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+            Ok(rows.collect::<std::result::Result<HashMap<_, _>, _>>()?)
+        })?;
+        let meta = std::fs::metadata(path)?;
+        let built_at = meta
+            .modified()
+            .ok()
+            .and_then(|m| m.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or_else(now_ms);
+        let loaded = Arc::new(LoadedIndex {
+            source: Arc::new(file),
+            names: Arc::new(names),
+            rev,
+            tracks: hdr.track_count,
+            entries: hdr.entry_count,
+            bytes: meta.len(),
+            built_at_ms: built_at,
+        });
+        *self.current.lock() = Some(loaded.clone());
+        Ok(loaded)
+    }
+
+    /// Forgets the loaded index (restore / shutdown).
+    pub fn drop_current(&self) {
+        *self.current.lock() = None;
+    }
+}
+
+/// `(tracks, entries, bytes, mtime)` from the file header without mapping the whole file.
+fn peek_file(path: &std::path::Path) -> Option<(u32, u64, u64, Option<i64>)> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path).ok()?;
+    let mut h = [0u8; 80];
+    f.read_exact(&mut h).ok()?;
+    if &h[0..4] != b"AIIX" {
+        return None;
+    }
+    let tracks = u32::from_le_bytes([h[16], h[17], h[18], h[19]]);
+    let mut e = [0u8; 8];
+    e.copy_from_slice(&h[24..32]);
+    let meta = f.metadata().ok()?;
+    let built = meta
+        .modified()
+        .ok()
+        .and_then(|m| m.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as i64);
+    Some((tracks, u64::from_le_bytes(e), meta.len(), built))
+}

@@ -1,0 +1,124 @@
+# AudioID — Android-застосунок + Rust-ядро (один проєкт)
+
+Локальне розпізнавання MP3 з бібліотеки користувача через мікрофон. Це **злиття двох архівів**:
+
+| Було | Тепер |
+|------|-------|
+| `audioid-merged.zip` — Kotlin-оболонка (03) + Compose-UI (01) | `android/` |
+| `audioid-rust-core.zip` — Rust-ядро (02) | `rust/` |
+| специфікації `00_COMMON.md`, `01…`, `02…`, `03…` | `docs/plan/` |
+
+> **Стан на 2026-12-07.**
+> **Rust:** скомпільовано й протестовано (Rust 1.85.1 на x86_64; JNI-крейт ще й `cargo check` для `aarch64-linux-android`) —
+> усі тести проходять (ядро 205, JNI 3, CLI 6), `clippy -D warnings` і `cargo fmt --check` чисті.
+> **Kotlin:** **жодного разу не компілювався** (у середовищі злиття немає Android SDK / Maven). APK не збирався, на пристрої нічого не запускалось.
+> Очікуйте помилки компіляції в Kotlin (B-001) і проблеми першого запуску на пристрої. Перелік: `docs/BACKLOG.md`.
+
+## Структура
+
+```
+audioid/
+├─ README.md                  цей файл
+├─ .gitignore
+├─ android/                   Gradle-проєкт (пакет com.audioid.app): оболонка, сервіси, SAF, сповіщення + Compose-UI
+│  ├─ app/                    build.gradle.kts запускає cargo-ndk (завдання buildRust → ../rust)
+│  └─ README_SHELL.md         інтеграційні точки оболонки (JNI-таблиця, команди, стан за 03 §15)
+├─ rust/                      Cargo-workspace: audioid-core (уся логіка), audioid-jni (→ libaudioid_jni.so), audioid-cli, tools/audit
+│  ├─ Cargo.lock              зафіксовані версії залежностей (I-12)
+│  └─ README.md               опис ядра, швидкий старт, JNI-контракт
+├─ docs/
+│  ├─ plan/                   00_COMMON, 01_KOTLIN_UI, 02_RUST_CORE, 03_KOTLIN_ANDROID (специфікації)
+│  ├─ contract-fixtures/      44 спільні JSON-фікстури (підключені до unit-тестів Kotlin)
+│  ├─ DECISIONS_LOG.md        Ч.1 Rust (R-xx) · Ч.2 Android/UI (D-Sxx, D-Mxx) · Ч.3 інтеграція (I-xx)
+│  ├─ BACKLOG.md              що лишилось: Rust · Android · спільне
+│  ├─ CHANGELOG_CONTRACTS.md  змін контракту немає
+│  ├─ AUDIT.md                що перевірено в Rust-ядрі й що ні
+│  └─ UI_*.md                 документація UI
+└─ tools/check-elf-alignment.sh   перевірка 16 KB-вирівнювання .so (завдання checkElfAlignment)
+```
+
+Каталоги `android/`, `rust/`, `docs/`, `tools/` мають лишатися сусідами: Gradle шукає `../rust`, `tools/…` і
+`docs/contract-fixtures` саме так (DECISIONS_LOG I-03).
+
+## Що змінено під час злиття (деталі — `docs/DECISIONS_LOG.md`, Ч.3)
+
+**Помилки на стику двох частин**
+1. **Ім'я бібліотеки.** Rust збирав `libaudioid.so`, а застосунок вантажить `audioid_jni`. Тепер `libaudioid_jni.so` (I-01).
+   Без цього застосунок не стартував би (`UnsatisfiedLinkError`).
+2. **Власність файлових дескрипторів.** Rust для `backup/pack/logs *_to_fd / *_from_fd` робить `dup` і оригінал не закриває;
+   Kotlin вважав, що закриє Rust, — дескриптор витікав (а для деяких провайдерів документ не завершувався до закриття).
+   Тепер `BackupCoordinator` сам закриває fd після виклику, також при помилці (I-02). `HostCallbacks.openFd` лишився навпаки: fd віддається Rust.
+
+**Помилки всередині частин, знайдені перевіркою**
+3. Rust: 2 помилки компіляції (`log` без feature `std`; `Db::tx(history::clear)`) — I-09.
+4. Rust: 3 помилки поведінки, знайдені тестами ядра (порожній файл в `mmap`; повний диск позначав трек `failed` замість повернення в чергу;
+   подія `library.changed` після відновлення з бекапу застрягала в коалесері) — I-10.
+5. Android: у `src/debug/AndroidManifest.xml` коментар містив `--es`, а `--` в XML-коментарі заборонене — **жодна debug-збірка не склалась би** (I-11).
+6. Додано `rust/Cargo.lock`, `.gitignore`; документи `DECISIONS_LOG.md` і `BACKLOG.md` злито (оригінали збережено + розділ інтеграції).
+
+**З'єднання з UI (перевірено окремо)**
+7. `app.snapshot.settings` у Rust віддавав лише значення, а UI бере діапазони й дефолти налаштувань тільки зі snapshot — тепер там повний
+   `{values, defaults, ranges}` (I-13). `settings.get.ranges` тепер лише `{min, max}` для цілих налаштувань, як у контракті (I-15).
+8. Новий тест `api::fixtures_tests` звіряє форму 29 реальних відповідей ядра зі спільними фікстурами `docs/contract-fixtures` — усі збігаються (I-15).
+9. Клавіатура й краї екрана в UI: під edge-to-edge вікно не зменшується для клавіатури, а `imePadding()` (вимога 01 §3) ніде не було —
+   пошук і низ списку закривались клавіатурою. `MainScaffold` тепер піднімає вміст і ховає нижню панель, поки клавіатура відкрита; екран помилки
+   старту враховує системні панелі й прокручується; колір вікна до першого кадру дорівнює токенам UI (I-17). **На пристрої не бачено.**
+
+**DSP і якість коду Rust**
+10. Падаючий DSP-тест розібрано: різниця лише у верхніх бінах, де працює поріг `1e-10` у логарифмі; алгоритм не змінювався, тест тепер вимагає
+    інваріантності нижче верхніх 8 бінів і обмежує верхні (I-14). `clippy -D warnings` і `cargo fmt` — чисті (I-16); весь Rust відформатовано стандартним стилем.
+
+Решта коду обох частин не змінювалась.
+
+## Перевірки
+
+| Що | Результат |
+|----|-----------|
+| Rust: `cargo check --workspace --all-targets` (хост, 1.85.1) | ок, без попереджень |
+| Rust: `cargo test --workspace` | ядро **205/205**, JNI 3/3, CLI 6/6 |
+| Rust: `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check` | чисто |
+| Rust: форма 29 відповідей ядра ↔ `docs/contract-fixtures` | збігається (тест `api::fixtures_tests`) |
+| Rust: синтетична оцінка (`audioid-cli eval`, 20 синтетичних треків) | чисті записи 100 %, 0 хибних збігів на 0.11 год негативів; **це не калібрування** (I-18) |
+| Rust: `cargo check --target aarch64-linux-android -p audioid-jni` (C-компілятор для sqlite підмінено заглушкою) | ок — перевірено й Android-специфічний код (`android_logger`) |
+| Rust: дев-збірка `libaudioid_jni.so` | збирається, `JNI_OnLoad` експортується |
+| Rust: скрипти аудиту (`rust/tools/audit`) на новому дереві | ок; SQL 106/106 |
+| JNI-контракт: 5 native-методів, дескриптори, `HostCallbacks`, клас `com/audioid/app/nativebridge/NativeCore` | збігається з Kotlin (читанням) |
+| Ключі `nInit` (Kotlin `initConfig`) ↔ `EngineConfig` Rust (`deny_unknown_fields`) | збігаються |
+| 39 команд `api::COMMANDS` ↔ маршрутизація Kotlin | усі досяжні, зайвих імен немає |
+| Kotlin: усі 12 XML-файлів well-formed | так, після виправлення debug-маніфесту |
+| Kotlin: 360 різних посилань `R.*` і `@…/` у маніфестах ↔ ресурси | усі визначені |
+| Kotlin: класи з `AndroidManifest.xml` (Activity, 2 сервіси, Application) | усі існують |
+| Kotlin: 601 імпорт `com.audioid.app.*` ↔ оголошення в проєкті | усі розв'язуються (крім згенерованих `R`, `BuildConfig`) |
+| Gradle: аліаси `libs.*` і плагінів ↔ `libs.versions.toml` | усі є |
+| Шляхи Gradle (`../rust`, `tools/`, `docs/contract-fixtures`) у новому дереві | вірні |
+
+**Не перевірено (потрібні інструменти, яких не було):**
+- компіляція й unit-тести Kotlin (потрібні Android SDK + доступ до Maven) — структурні перевірки вище не замінюють компілятор;
+- збірка `.so` під Android через `cargo ndk` (потрібен NDK), перевірка 16 KB-вирівнювання, R8 для release;
+- APK, запуск на пристрої, сервіси, мікрофон, SAF;
+- фікстури, яким потрібен підготовлений сценарій, а також події та `diag.info` — звірка форм зроблена лише для відповідей без сценарію (I-B02);
+- реальне калібрування порогів (BL-01) — потрібен корпус справжніх MP3; синтетика цього не замінює;
+- вигляд UI на пристрої (клавіатура, вирізи, великі шрифти) — виправлення з п. 9 зроблено за кодом;
+- `cargo deny`.
+
+## Перша збірка
+
+Потрібно: Rust 1.85 (закріплено `rust-toolchain.toml`), `cargo-ndk`, Android NDK (бажано r28+: 16 KB-вирівнювання за замовчуванням),
+Android SDK 36, JDK 17, Gradle 8.14.2 (`gradle-wrapper.jar` в архіві немає — B-002).
+
+```bash
+# 1) Rust окремо (на комп'ютері; без NDK)
+cd rust
+cargo test --workspace
+
+# 2) Android: спершу JVM-тести без NDK, потім повна збірка (Gradle сам викличе cargo-ndk)
+cd ../android
+gradle wrapper --gradle-version 8.14.2
+./gradlew :app:testDebugUnitTest -PskipRust
+./gradlew :app:assembleDebug
+./gradlew checkManifestPermissions checkElfAlignment
+```
+
+Перше, що дивитися на пристрої, — logcat з тегом `AudioID`: `UnsatisfiedLinkError` або результат `nInit` ≠ 0.
+Debug-збірка містить `DebugActivity` з фейковим ядром
+(`adb shell am start -n com.audioid.app/com.audioid.app.debug.DebugActivity --es mock default`) — UI можна дивитися без Rust.

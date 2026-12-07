@@ -1,0 +1,900 @@
+//! Listen engine (02 §9, 00 §9.3). A pure, deterministic state machine: the only clock is the
+//! `now_ms` passed in by the host (`elapsedRealtime`), `Instant::now()` is never used. It does not
+//! touch the database or the disk; results leave through a channel (`ListenMsg`), the host acts
+//! on the returned `Directive`.
+//!
+//! `push` and `tick` must stay well under 20 ms: `push` costs one resampler pass, one FFT per
+//! 256 samples at 11 025 Hz and, once per second, one matcher evaluation.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use crossbeam_channel::Sender;
+
+use crate::dsp::Hash;
+use crate::error::{warn, ApiError, ErrorCode, Result};
+use crate::fp::{Fingerprinter, FpConfig, FpMode};
+use crate::index::PostingSource;
+use crate::matcher::repeat_guard::{RepeatGuard, Verdict};
+use crate::matcher::{Match, Matcher};
+use crate::params::{preset, Sensitivity, EVAL_INTERVAL_MS, HOP, MIC_RATE, MIN_LISTEN_MS, SR_FP};
+use crate::util::Shared;
+
+/// `|x| >= 0.99` of full scale counts as clipped.
+const CLIP_LEVEL: u16 = 32_440;
+const WATCHDOG_MS: i64 = 3_000;
+const SILENCE_SAMPLES: u64 = 2 * MIC_RATE as u64;
+/// `listen.level` is emitted at most 5 times per second of audio.
+const LEVEL_SAMPLES: u64 = (MIC_RATE / 5) as u64;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Directive {
+    None = 0,
+    MicOff = 1,
+    MicOn = 2,
+    Stop = 3,
+}
+
+impl Directive {
+    pub fn as_i32(self) -> i32 {
+        self as i32
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Idle,
+    Preparing,
+    Listening,
+    Cooldown,
+    Stopping,
+    Error,
+}
+
+impl Phase {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::Preparing => "preparing",
+            Self::Listening => "listening",
+            Self::Cooldown => "cooldown",
+            Self::Stopping => "stopping",
+            Self::Error => "error",
+        }
+    }
+}
+
+/// The `listen.*` settings (00 §7.4) the engine reads live.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ListenSettings {
+    pub window_s: u32,
+    pub pause_s: u32,
+    pub sensitivity: Sensitivity,
+    pub repeat_guard: bool,
+    pub repeat_min_gap_s: u32,
+    /// Takes effect at the next session start only.
+    pub energy_gate: bool,
+    pub auto_stop_min: u32,
+}
+
+impl Default for ListenSettings {
+    fn default() -> Self {
+        Self {
+            window_s: 10,
+            pause_s: 5,
+            sensitivity: Sensitivity::Balanced,
+            repeat_guard: true,
+            repeat_min_gap_s: 15,
+            energy_gate: true,
+            auto_stop_min: 0,
+        }
+    }
+}
+
+impl ListenSettings {
+    /// Clamps every value into its documented range (defence in depth, the registry validates too).
+    pub fn clamped(mut self) -> Self {
+        self.window_s = self.window_s.clamp(8, 60);
+        self.pause_s = self.pause_s.min(600);
+        self.repeat_min_gap_s = self.repeat_min_gap_s.clamp(5, 120);
+        self.auto_stop_min = self.auto_stop_min.min(1440);
+        self
+    }
+
+    /// Length of the voting window in query frames.
+    pub fn window_frames(&self) -> u32 {
+        (self.window_s as u64 * SR_FP as u64 / HOP as u64) as u32
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct NowPlaying {
+    pub track_id: i64,
+    pub name: String,
+    pub position_ms: u64,
+}
+
+/// Everything `ListenState` (00 §8.3) needs from the engine. `since_ms` (wall clock) and the
+/// `error` object are added by the API layer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ListenSnapshot {
+    pub phase: Phase,
+    pub window_ms: u32,
+    pub listened_ms: u64,
+    pub pause_left_ms: Option<i64>,
+    pub level_db: Option<f32>,
+    pub confidence: f32,
+    pub now_playing: Option<NowPlaying>,
+    pub degraded: Vec<&'static str>,
+    pub index_tracks: u32,
+    pub index_entries: u64,
+    pub error_code: Option<&'static str>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MatchAccepted {
+    pub track_id: i64,
+    pub name: String,
+    pub score: u32,
+    pub position_ms: u64,
+    /// Host monotonic time of the match.
+    pub now_ms: i64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ListenMsg {
+    State(ListenSnapshot),
+    Level(f32),
+    Match(MatchAccepted),
+    /// `system.warning` for conditions detected by the engine (`W_MIC_SILENCED`, `W_MIC_CLIPPING`).
+    Warning {
+        code: &'static str,
+        active: bool,
+    },
+}
+
+pub struct ListenEngine {
+    settings: Arc<Shared<ListenSettings>>,
+    tx: Sender<ListenMsg>,
+    names: Arc<HashMap<i64, String>>,
+    index: Arc<dyn PostingSource>,
+    pending_index: Option<super::IndexSnapshot>,
+    fp: Fingerprinter,
+    matcher: Matcher,
+    guard: RepeatGuard,
+    phase: Phase,
+    error_code: Option<&'static str>,
+
+    start_ms: Option<i64>,
+    last_push_ms: Option<i64>,
+    last_now_ms: i64,
+    cooldown_until_ms: i64,
+
+    listened_samples: u64,
+    eval_acc: u64,
+    f32buf: Vec<f32>,
+    hashes: Vec<Hash>,
+
+    level_sumsq: f64,
+    level_n: u64,
+    level_db: Option<f32>,
+
+    zero_run: u64,
+    silenced_zero: bool,
+    watchdog: bool,
+    clip_count: u64,
+    sec_samples: u64,
+    clipping: bool,
+    thermal: bool,
+    /// The host (Kotlin `isClientSilenced`) reports that Android silences our audio.
+    host_silenced: bool,
+    /// `[silenced, clipping, thermal]` as last published.
+    reported: [bool; 3],
+
+    now_playing: Option<NowPlaying>,
+}
+
+impl ListenEngine {
+    /// `names` maps canonical track ids to display names (for `now_playing` / `MatchAccepted`).
+    pub fn new(
+        index: Arc<dyn PostingSource>,
+        names: Arc<HashMap<i64, String>>,
+        settings: Arc<Shared<ListenSettings>>,
+        tx: Sender<ListenMsg>,
+    ) -> Result<Self> {
+        let s = settings.get();
+        let fp = Fingerprinter::new(FpConfig {
+            src_rate: MIC_RATE,
+            mode: FpMode::Query,
+            energy_gate: s.energy_gate,
+        })?;
+        let matcher = Matcher::new(index.clone(), preset(s.sensitivity), s.window_frames());
+        Ok(Self {
+            settings,
+            tx,
+            names,
+            index,
+            pending_index: None,
+            fp,
+            matcher,
+            guard: RepeatGuard::new(),
+            phase: Phase::Preparing,
+            error_code: None,
+            start_ms: None,
+            last_push_ms: None,
+            last_now_ms: 0,
+            cooldown_until_ms: 0,
+            listened_samples: 0,
+            eval_acc: 0,
+            f32buf: Vec::new(),
+            hashes: Vec::new(),
+            level_sumsq: 0.0,
+            level_n: 0,
+            level_db: None,
+            zero_run: 0,
+            silenced_zero: false,
+            watchdog: false,
+            clip_count: 0,
+            sec_samples: 0,
+            clipping: false,
+            thermal: false,
+            host_silenced: false,
+            reported: [false; 3],
+            now_playing: None,
+        })
+    }
+
+    /// `preparing → listening`. The session clock starts at the first `push`/`tick`.
+    pub fn start(&mut self) -> Result<()> {
+        if self.phase != Phase::Preparing {
+            return Err(ApiError::new(
+                ErrorCode::State,
+                "listen engine already started",
+            ));
+        }
+        self.phase = Phase::Listening;
+        self.emit_state();
+        Ok(())
+    }
+
+    pub fn stop(&mut self) {
+        self.phase = Phase::Idle;
+        self.emit_state();
+    }
+
+    /// Fatal error reported by the host (e.g. the microphone cannot be opened):
+    /// `error` state and a `Stop` directive.
+    pub fn fail(&mut self, code: &'static str) -> Directive {
+        self.phase = Phase::Error;
+        self.error_code = Some(code);
+        self.emit_state();
+        Directive::Stop
+    }
+
+    pub fn phase(&self) -> Phase {
+        self.phase
+    }
+
+    /// Diagnostics of the last matcher evaluation (CLI calibration, logs).
+    pub fn last_eval(&self) -> crate::matcher::EvalInfo {
+        self.matcher.last_info()
+    }
+
+    /// `listen.host_warning W_MIC_SILENCED` from the shell.
+    pub fn set_host_silenced(&mut self, active: bool) {
+        self.host_silenced = active;
+        self.refresh_degraded();
+    }
+
+    /// Thermal throttling flag set by the host; shown in `degraded` (the warning itself is the
+    /// host's own `system.warning`).
+    pub fn set_thermal(&mut self, active: bool) {
+        self.thermal = active;
+        self.refresh_degraded();
+    }
+
+    /// Queues a freshly built index; it is installed at the next safe boundary (evaluation
+    /// point or end of cooldown), and the matcher is reset (02 §9.5).
+    pub fn swap_index(&mut self, index: Arc<dyn PostingSource>, names: Arc<HashMap<i64, String>>) {
+        self.pending_index = Some((index, names));
+    }
+
+    pub fn snapshot(&self) -> ListenSnapshot {
+        let s = self.settings.get();
+        ListenSnapshot {
+            phase: self.phase,
+            window_ms: s.window_s * 1000,
+            listened_ms: self.listened_ms(),
+            pause_left_ms: (self.phase == Phase::Cooldown)
+                .then(|| (self.cooldown_until_ms - self.last_now_ms).max(0)),
+            level_db: self.level_db,
+            confidence: self.matcher.confidence(),
+            now_playing: self.now_playing.clone(),
+            degraded: self.degraded_codes(),
+            index_tracks: self.index.slot_count() as u32,
+            index_entries: self.index.entry_count(),
+            error_code: self.error_code,
+        }
+    }
+
+    /// 44 100 Hz mono PCM, ~100 ms per call.
+    pub fn push(&mut self, pcm: &[i16], now_ms: i64) -> Directive {
+        self.last_now_ms = now_ms;
+        self.touch(now_ms);
+        match self.phase {
+            Phase::Listening => {}
+            Phase::Cooldown => return self.tick(now_ms),
+            _ => return Directive::None,
+        }
+        if pcm.is_empty() {
+            return Directive::None;
+        }
+        self.last_push_ms = Some(now_ms);
+        if self.watchdog {
+            self.watchdog = false;
+            self.refresh_degraded();
+        }
+        let settings = self.settings.get();
+
+        self.f32buf.clear();
+        self.f32buf.extend(pcm.iter().map(|&s| s as f32 / 32768.0));
+        self.track_quality(pcm);
+        self.track_level();
+
+        self.hashes.clear();
+        self.fp.push(&self.f32buf, &mut self.hashes);
+        self.matcher.add_hashes(&self.hashes);
+        self.listened_samples += pcm.len() as u64;
+        self.eval_acc += pcm.len() as u64;
+
+        let eval_samples = MIC_RATE as u64 * EVAL_INTERVAL_MS as u64 / 1000;
+        if self.eval_acc < eval_samples {
+            return Directive::None;
+        }
+        self.eval_acc %= eval_samples;
+
+        self.apply_pending_index();
+        self.matcher
+            .set_params(preset(settings.sensitivity), settings.window_frames());
+        let mut directive = Directive::None;
+        if self.listened_ms() >= MIN_LISTEN_MS as u64 {
+            if let Some(m) = self.matcher.evaluate(self.fp.frames() as u32) {
+                directive = self.on_match(m, now_ms, &settings);
+            }
+        }
+        if self.phase == Phase::Listening {
+            self.emit_state();
+        }
+        directive
+    }
+
+    /// At least every 500 ms, also while the microphone is closed.
+    pub fn tick(&mut self, now_ms: i64) -> Directive {
+        self.last_now_ms = now_ms;
+        self.touch(now_ms);
+
+        if self.phase == Phase::Cooldown && now_ms >= self.cooldown_until_ms {
+            self.phase = Phase::Listening;
+            self.apply_pending_index();
+            self.reset_pipeline();
+            self.last_push_ms = Some(now_ms); // grace period for the reopened microphone
+            self.emit_state();
+            return Directive::MicOn;
+        }
+
+        let settings = self.settings.get();
+        if matches!(self.phase, Phase::Listening | Phase::Cooldown) && settings.auto_stop_min > 0 {
+            if let Some(start) = self.start_ms {
+                if now_ms - start >= settings.auto_stop_min as i64 * 60_000 {
+                    self.phase = Phase::Stopping;
+                    self.emit_state();
+                    return Directive::Stop;
+                }
+            }
+        }
+
+        if self.phase == Phase::Listening {
+            let base = self.last_push_ms.or(self.start_ms).unwrap_or(now_ms);
+            let silent = now_ms - base > WATCHDOG_MS;
+            if silent != self.watchdog {
+                self.watchdog = silent;
+                self.refresh_degraded();
+            }
+        }
+        Directive::None
+    }
+
+    fn touch(&mut self, now_ms: i64) {
+        if self.start_ms.is_none() {
+            self.start_ms = Some(now_ms);
+        }
+    }
+
+    fn listened_ms(&self) -> u64 {
+        self.listened_samples * 1000 / MIC_RATE as u64
+    }
+
+    fn apply_pending_index(&mut self) {
+        if let Some((index, names)) = self.pending_index.take() {
+            self.index = index.clone();
+            self.names = names;
+            self.matcher.set_index(index);
+        }
+    }
+
+    /// Clean buffers and votes; the repeat-guard is kept on purpose (00 §9.3).
+    fn reset_pipeline(&mut self) {
+        self.fp.reset();
+        self.matcher.reset();
+        self.listened_samples = 0;
+        self.eval_acc = 0;
+        self.level_sumsq = 0.0;
+        self.level_n = 0;
+        self.zero_run = 0;
+        self.sec_samples = 0;
+        self.clip_count = 0;
+    }
+
+    fn on_match(&mut self, m: Match, now_ms: i64, s: &ListenSettings) -> Directive {
+        let name = self.names.get(&m.track_id).cloned().unwrap_or_default();
+        self.now_playing = Some(NowPlaying {
+            track_id: m.track_id,
+            name: name.clone(),
+            position_ms: m.position_ms,
+        });
+        let verdict = if s.repeat_guard {
+            self.guard.check(
+                m.track_id,
+                now_ms,
+                m.position_ms as i64,
+                m.duration_ms as i64,
+                s.repeat_min_gap_s as i64 * 1000,
+            )
+        } else {
+            Verdict::Fire
+        };
+        if verdict == Verdict::Suppress {
+            return Directive::None; // same playback: only now_playing is refreshed
+        }
+
+        let _ = self.tx.send(ListenMsg::Match(MatchAccepted {
+            track_id: m.track_id,
+            name,
+            score: m.score,
+            position_ms: m.position_ms,
+            now_ms,
+        }));
+        self.reset_pipeline();
+        if s.pause_s > 0 {
+            self.phase = Phase::Cooldown;
+            self.cooldown_until_ms = now_ms + s.pause_s as i64 * 1000;
+            self.emit_state();
+            Directive::MicOff
+        } else {
+            self.emit_state();
+            Directive::None
+        }
+    }
+
+    fn track_quality(&mut self, pcm: &[i16]) {
+        for &s in pcm {
+            let a = s.unsigned_abs();
+            if a <= 1 {
+                self.zero_run += 1;
+            } else {
+                self.zero_run = 0;
+            }
+            if a >= CLIP_LEVEL {
+                self.clip_count += 1;
+            }
+        }
+        self.sec_samples += pcm.len() as u64;
+        if self.sec_samples >= MIC_RATE as u64 {
+            self.clipping = self.clip_count * 100 > self.sec_samples;
+            self.clip_count = 0;
+            self.sec_samples = 0;
+        }
+        self.silenced_zero = self.zero_run >= SILENCE_SAMPLES;
+        self.refresh_degraded();
+    }
+
+    fn track_level(&mut self) {
+        for &x in &self.f32buf {
+            self.level_sumsq += (x * x) as f64;
+        }
+        self.level_n += self.f32buf.len() as u64;
+        if self.level_n >= LEVEL_SAMPLES {
+            let rms = (self.level_sumsq / self.level_n as f64).sqrt();
+            let db = (20.0 * (rms + 1e-9).log10()) as f32;
+            self.level_db = Some(db);
+            let _ = self.tx.send(ListenMsg::Level(db));
+            self.level_sumsq = 0.0;
+            self.level_n = 0;
+        }
+    }
+
+    fn degraded_flags(&self) -> [bool; 3] {
+        [
+            self.silenced_zero || self.watchdog || self.host_silenced,
+            self.clipping,
+            self.thermal,
+        ]
+    }
+
+    fn degraded_codes(&self) -> Vec<&'static str> {
+        let codes = [warn::MIC_SILENCED, warn::MIC_CLIPPING, warn::THERMAL];
+        self.degraded_flags()
+            .iter()
+            .zip(codes)
+            .filter(|(on, _)| **on)
+            .map(|(_, c)| c)
+            .collect()
+    }
+
+    fn refresh_degraded(&mut self) {
+        let now = self.degraded_flags();
+        if now == self.reported {
+            return;
+        }
+        // Thermal is the host's own warning; the engine only reports what it detects itself.
+        let engine_codes = [warn::MIC_SILENCED, warn::MIC_CLIPPING];
+        for (i, code) in engine_codes.iter().enumerate() {
+            if now[i] != self.reported[i] {
+                let _ = self.tx.send(ListenMsg::Warning {
+                    code,
+                    active: now[i],
+                });
+            }
+        }
+        self.reported = now;
+        self.emit_state();
+    }
+
+    fn emit_state(&self) {
+        let _ = self.tx.send(ListenMsg::State(self.snapshot()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::index::mem::MemIndex;
+    use crate::testutil::{mem_track, mic_signal};
+    use crossbeam_channel::{unbounded, Receiver};
+
+    const CHUNK: usize = 4410; // 100 ms
+
+    struct Harness {
+        engine: ListenEngine,
+        rx: Receiver<ListenMsg>,
+        settings: Arc<Shared<ListenSettings>>,
+        now: i64,
+        msgs: Vec<ListenMsg>,
+        directives: Vec<(i64, Directive)>,
+    }
+
+    fn to_i16(x: &[f32]) -> Vec<i16> {
+        x.iter().map(|v| (v * 32767.0) as i16).collect()
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn library(
+        skip: Option<i64>,
+    ) -> (
+        Arc<dyn PostingSource>,
+        Arc<HashMap<i64, String>>,
+        Vec<Vec<f32>>,
+    ) {
+        let signals: Vec<Vec<f32>> = (0..3).map(|i| mic_signal(200 + i, 40.0)).collect();
+        let mut names = HashMap::new();
+        let mut tracks = Vec::new();
+        for (i, x) in signals.iter().enumerate() {
+            let id = i as i64 + 1;
+            names.insert(id, format!("Track {id}"));
+            if Some(id) != skip {
+                tracks.push(mem_track(id, 0, x));
+            }
+        }
+        let idx: Arc<dyn PostingSource> = Arc::new(MemIndex::build(tracks).unwrap());
+        (idx, Arc::new(names), signals)
+    }
+
+    fn harness(skip: Option<i64>, settings: ListenSettings) -> (Harness, Vec<Vec<f32>>) {
+        let (idx, names, signals) = library(skip);
+        let settings = Arc::new(Shared::new(settings));
+        let (tx, rx) = unbounded();
+        let mut engine = ListenEngine::new(idx, names, settings.clone(), tx).unwrap();
+        engine.start().unwrap();
+        let h = Harness {
+            engine,
+            rx,
+            settings,
+            now: 1_000,
+            msgs: Vec::new(),
+            directives: Vec::new(),
+        };
+        (h, signals)
+    }
+
+    impl Harness {
+        /// Plays `x` into the engine in 100 ms chunks like the real host: while the engine is in
+        /// cooldown the microphone is closed, so no audio is delivered, only ticks (the audio
+        /// time still passes). With `stop_on_directive` it returns at the first directive.
+        fn run(&mut self, x: &[f32], stop_on_directive: bool) -> Option<Directive> {
+            let pcm = to_i16(x);
+            for chunk in pcm.chunks(CHUNK) {
+                let t = self.now;
+                let d = if self.engine.phase() == Phase::Cooldown {
+                    self.engine.tick(t)
+                } else {
+                    self.engine.push(chunk, t)
+                };
+                self.now += 100;
+                self.drain();
+                if d != Directive::None {
+                    self.directives.push((t, d));
+                    if stop_on_directive {
+                        return Some(d);
+                    }
+                }
+            }
+            None
+        }
+
+        fn feed(&mut self, x: &[f32]) {
+            self.run(x, false);
+        }
+
+        fn feed_until_directive(&mut self, x: &[f32]) -> Option<Directive> {
+            self.run(x, true)
+        }
+
+        fn tick(&mut self, advance_ms: i64) -> Directive {
+            self.now += advance_ms;
+            let d = self.engine.tick(self.now);
+            if d != Directive::None {
+                self.directives.push((self.now, d));
+            }
+            self.drain();
+            d
+        }
+
+        fn drain(&mut self) {
+            self.msgs.extend(self.rx.try_iter());
+        }
+
+        fn matches(&self) -> Vec<&MatchAccepted> {
+            self.msgs
+                .iter()
+                .filter_map(|m| {
+                    if let ListenMsg::Match(x) = m {
+                        Some(x)
+                    } else {
+                        None
+                    }
+                })
+                .collect()
+        }
+
+        fn warnings(&self) -> Vec<(&'static str, bool)> {
+            self.msgs
+                .iter()
+                .filter_map(|m| match m {
+                    ListenMsg::Warning { code, active } => Some((*code, *active)),
+                    _ => None,
+                })
+                .collect()
+        }
+    }
+
+    fn clip(x: &[f32], from_s: f32, to_s: f32) -> &[f32] {
+        &x[(from_s * 44_100.0) as usize..(to_s * 44_100.0) as usize]
+    }
+
+    #[test]
+    fn recognises_a_track_and_goes_to_cooldown() {
+        let (mut h, sig) = harness(None, ListenSettings::default());
+        let d = h.feed_until_directive(clip(&sig[1], 5.0, 25.0));
+        assert_eq!(d, Some(Directive::MicOff), "no match within 20 s of audio");
+        let hits = h.matches();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].track_id, 2);
+        assert_eq!(hits[0].name, "Track 2");
+        assert_eq!(h.engine.phase(), Phase::Cooldown);
+        // the evidence must not need much more than the window (10 s)
+        let audio_s = (h.directives[0].0 - 1_000) as f32 / 1000.0;
+        assert!(audio_s <= 12.0, "{audio_s} s of audio before the match");
+    }
+
+    #[test]
+    fn cooldown_ends_exactly_after_pause_and_reopens_the_mic() {
+        let (mut h, sig) = harness(None, ListenSettings::default()); // pause_s = 5
+        assert_eq!(
+            h.feed_until_directive(clip(&sig[0], 0.0, 25.0)),
+            Some(Directive::MicOff)
+        );
+        let t_match = h.directives[0].0;
+        assert!(h.engine.snapshot().pause_left_ms.is_some());
+
+        assert_eq!(h.tick(t_match + 4_900 - h.now), Directive::None);
+        assert_eq!(h.engine.phase(), Phase::Cooldown);
+        assert_eq!(h.tick(100), Directive::MicOn); // exactly t_match + 5000
+        assert_eq!(h.engine.phase(), Phase::Listening);
+        assert_eq!(
+            h.engine.snapshot().listened_ms,
+            0,
+            "clean buffers after cooldown"
+        );
+    }
+
+    #[test]
+    fn audio_pushed_during_cooldown_is_ignored() {
+        let (mut h, sig) = harness(None, ListenSettings::default());
+        assert_eq!(
+            h.feed_until_directive(clip(&sig[0], 0.0, 25.0)),
+            Some(Directive::MicOff)
+        );
+        let pcm = to_i16(clip(&sig[1], 0.0, 0.1));
+        assert_eq!(h.engine.push(&pcm, h.now), Directive::None);
+        assert_eq!(h.engine.snapshot().listened_ms, 0);
+        assert_eq!(h.engine.phase(), Phase::Cooldown);
+    }
+
+    #[test]
+    fn pause_zero_never_closes_the_microphone() {
+        let s = ListenSettings {
+            pause_s: 0,
+            ..ListenSettings::default()
+        };
+        let (mut h, sig) = harness(None, s);
+        h.feed(clip(&sig[2], 3.0, 17.0));
+        assert_eq!(h.matches().len(), 1);
+        assert_eq!(h.engine.phase(), Phase::Listening);
+        assert!(h.directives.is_empty());
+    }
+
+    #[test]
+    fn repeat_guard_keeps_one_notification_for_one_playback() {
+        let s = ListenSettings {
+            pause_s: 0,
+            ..ListenSettings::default()
+        };
+        let (mut h, sig) = harness(None, s);
+        h.feed(clip(&sig[1], 0.0, 38.0)); // 38 s of the same track playing continuously
+        assert_eq!(h.matches().len(), 1, "same playback must be announced once");
+    }
+
+    #[test]
+    fn without_the_guard_the_same_playback_is_announced_repeatedly() {
+        let s = ListenSettings {
+            pause_s: 0,
+            repeat_guard: false,
+            ..ListenSettings::default()
+        };
+        let (mut h, sig) = harness(None, s);
+        h.feed(clip(&sig[1], 0.0, 38.0));
+        assert!(h.matches().len() >= 2, "{}", h.matches().len());
+    }
+
+    #[test]
+    fn unknown_music_is_never_announced() {
+        let (mut h, _) = harness(None, ListenSettings::default());
+        h.feed(&mic_signal(777, 30.0));
+        assert!(h.matches().is_empty());
+        assert_eq!(h.engine.phase(), Phase::Listening);
+    }
+
+    #[test]
+    fn digital_silence_raises_and_clears_the_degraded_flag() {
+        let (mut h, sig) = harness(None, ListenSettings::default());
+        h.feed(&vec![0.0; 44_100 * 3]);
+        assert!(h.engine.snapshot().degraded.contains(&warn::MIC_SILENCED));
+        assert!(h.warnings().contains(&(warn::MIC_SILENCED, true)));
+        h.feed(clip(&sig[0], 0.0, 1.0));
+        assert!(h.engine.snapshot().degraded.is_empty());
+        assert!(h.warnings().contains(&(warn::MIC_SILENCED, false)));
+    }
+
+    #[test]
+    fn clipping_is_flagged() {
+        let (mut h, _) = harness(None, ListenSettings::default());
+        let square: Vec<f32> = (0..44_100 * 2)
+            .map(|i| if (i / 50) % 2 == 0 { 1.0 } else { -1.0 })
+            .collect();
+        h.feed(&square);
+        assert!(h.engine.snapshot().degraded.contains(&warn::MIC_CLIPPING));
+    }
+
+    #[test]
+    fn watchdog_flags_a_source_that_stopped_delivering() {
+        let (mut h, sig) = harness(None, ListenSettings::default());
+        h.feed(clip(&sig[0], 0.0, 1.0));
+        h.tick(2_500);
+        assert!(h.engine.snapshot().degraded.is_empty());
+        h.tick(1_000); // > 3 s since the last push
+        assert!(h.engine.snapshot().degraded.contains(&warn::MIC_SILENCED));
+        h.feed(clip(&sig[0], 1.0, 1.5));
+        assert!(h.engine.snapshot().degraded.is_empty());
+    }
+
+    #[test]
+    fn auto_stop_ends_the_session() {
+        let s = ListenSettings {
+            auto_stop_min: 1,
+            ..ListenSettings::default()
+        };
+        let (mut h, sig) = harness(None, s);
+        h.feed(clip(&sig[0], 0.0, 1.0));
+        assert_eq!(h.tick(30_000), Directive::None);
+        assert_eq!(h.tick(31_000), Directive::Stop);
+        assert_eq!(h.engine.phase(), Phase::Stopping);
+        assert_eq!(h.engine.push(&[0i16; 4410], h.now), Directive::None);
+    }
+
+    #[test]
+    fn live_settings_change_applies_without_restart() {
+        let (mut h, sig) = harness(None, ListenSettings::default());
+        h.settings.set(ListenSettings {
+            pause_s: 0,
+            ..ListenSettings::default()
+        });
+        h.feed(clip(&sig[0], 0.0, 14.0));
+        assert_eq!(h.matches().len(), 1);
+        assert_eq!(
+            h.engine.phase(),
+            Phase::Listening,
+            "new pause_s=0 must be honoured"
+        );
+    }
+
+    #[test]
+    fn index_swap_makes_a_new_track_recognisable() {
+        let (mut h, sig) = harness(Some(2), ListenSettings::default()); // track 2 missing
+        h.feed(clip(&sig[1], 0.0, 12.0));
+        assert!(h.matches().is_empty());
+        let (full, names, _) = library(None);
+        h.engine.swap_index(full, names);
+        h.feed(clip(&sig[1], 12.0, 30.0));
+        let hits = h.matches();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].track_id, 2);
+    }
+
+    #[test]
+    fn level_events_are_throttled_to_about_five_per_second() {
+        let (mut h, sig) = harness(None, ListenSettings::default());
+        h.feed(clip(&sig[0], 0.0, 3.0));
+        let n = h
+            .msgs
+            .iter()
+            .filter(|m| matches!(m, ListenMsg::Level(_)))
+            .count();
+        assert!((13..=16).contains(&n), "{n} level events in 3 s");
+    }
+
+    #[test]
+    fn start_twice_is_a_state_error_and_fail_stops() {
+        let (mut h, _) = harness(None, ListenSettings::default());
+        assert_eq!(h.engine.start().unwrap_err().code, ErrorCode::State);
+        assert_eq!(h.engine.fail("E_MIC_UNAVAILABLE"), Directive::Stop);
+        assert_eq!(h.engine.snapshot().error_code, Some("E_MIC_UNAVAILABLE"));
+        assert_eq!(h.engine.phase(), Phase::Error);
+    }
+
+    #[test]
+    fn settings_are_clamped() {
+        let s = ListenSettings {
+            window_s: 1,
+            pause_s: 9999,
+            repeat_min_gap_s: 0,
+            auto_stop_min: 99_999,
+            ..ListenSettings::default()
+        }
+        .clamped();
+        assert_eq!(
+            (s.window_s, s.pause_s, s.repeat_min_gap_s, s.auto_stop_min),
+            (8, 600, 5, 1440)
+        );
+        assert_eq!(ListenSettings::default().window_frames(), 430);
+    }
+}

@@ -1,0 +1,41 @@
+{
+  "cmd": "collection.add_tracks",
+  "cases": [
+    {
+      "name": "add",
+      "args": {
+        "id": 1,
+        "selection": {
+          "ids": [
+            42,
+            43
+          ]
+        }
+      },
+      "ok": {
+        "added": 2,
+        "already_members": 0
+      }
+    },
+    {
+      "name": "add_all_matching",
+      "args": {
+        "id": 1,
+        "selection": {
+          "all_matching": {
+            "statuses": [
+              "compiled"
+            ]
+          },
+          "except_ids": [
+            1
+          ]
+        }
+      },
+      "ok": {
+        "added": 10,
+        "already_members": 2
+      }
+    }
+  ]
+}

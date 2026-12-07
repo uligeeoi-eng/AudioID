@@ -1,0 +1,19 @@
+[package]
+name = "audioid-jni"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "audioid_jni"             # libaudioid_jni.so, loaded by NativeCore.load() (00 §13, 02 §1, 03 §1)
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+audioid-core = { path = "../audioid-core" }
+jni = { version = "0.21", default-features = false }
+log = "0.4"
+parking_lot = "0.12"
+serde_json = { version = "1", default-features = false, features = ["std"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger = "0.13"

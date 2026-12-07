@@ -1,0 +1,57 @@
+{
+  "cmd": "library.stats",
+  "cases": [
+    {
+      "name": "all",
+      "args": {},
+      "ok": {
+        "total": 128,
+        "by_status": {
+          "compiled": 118,
+          "new": 6,
+          "failed": 3,
+          "outdated": 1
+        },
+        "total_duration_ms": 24000000,
+        "total_size_bytes": 600000000,
+        "outdated_count": 1,
+        "dup_count": 2,
+        "indexable_count": 118,
+        "index": {
+          "state": "ready",
+          "tracks": 118,
+          "entries": 950000,
+          "bytes": 7600000,
+          "built_at_ms": 1764582000000
+        }
+      }
+    },
+    {
+      "name": "one_collection",
+      "args": {
+        "collection_id": 1
+      },
+      "ok": {
+        "total": 128,
+        "by_status": {
+          "compiled": 118,
+          "new": 6,
+          "failed": 3,
+          "outdated": 1
+        },
+        "total_duration_ms": 24000000,
+        "total_size_bytes": 600000000,
+        "outdated_count": 1,
+        "dup_count": 2,
+        "indexable_count": 118,
+        "index": {
+          "state": "ready",
+          "tracks": 118,
+          "entries": 950000,
+          "bytes": 7600000,
+          "built_at_ms": 1764582000000
+        }
+      }
+    }
+  ]
+}

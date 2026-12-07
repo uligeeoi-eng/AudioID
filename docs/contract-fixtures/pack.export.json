@@ -1,0 +1,43 @@
+{
+  "cmd": "pack.export",
+  "cases": [
+    {
+      "name": "all",
+      "args": {},
+      "ok": {
+        "bytes": 11000000,
+        "tracks": 100,
+        "skipped_not_compiled": 0
+      }
+    },
+    {
+      "name": "collection",
+      "args": {
+        "collection_id": 1,
+        "suggested_name": "Вечірка"
+      },
+      "ok": {
+        "bytes": 11000000,
+        "tracks": 100,
+        "skipped_not_compiled": 2
+      }
+    },
+    {
+      "name": "both_args",
+      "args": {
+        "collection_id": 1,
+        "selection": {
+          "ids": [
+            42,
+            43
+          ]
+        }
+      },
+      "err": {
+        "code": "E_BAD_REQUEST",
+        "retryable": false,
+        "details": {}
+      }
+    }
+  ]
+}

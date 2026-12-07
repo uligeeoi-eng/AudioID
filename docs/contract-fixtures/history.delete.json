@@ -1,0 +1,16 @@
+{
+  "cmd": "history.delete",
+  "cases": [
+    {
+      "name": "delete",
+      "args": {
+        "ids": [
+          1
+        ]
+      },
+      "ok": {
+        "deleted": 1
+      }
+    }
+  ]
+}

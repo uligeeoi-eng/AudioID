@@ -1,0 +1,31 @@
+{
+  "cmd": "settings.set",
+  "cases": [
+    {
+      "name": "clamped",
+      "args": {
+        "patch": {
+          "listen.window_s": 3
+        }
+      },
+      "ok": {
+        "values": {
+          "listen.window_s": 8
+        }
+      }
+    },
+    {
+      "name": "bad_key",
+      "args": {
+        "patch": {
+          "nope": 1
+        }
+      },
+      "err": {
+        "code": "E_BAD_REQUEST",
+        "retryable": false,
+        "details": {}
+      }
+    }
+  ]
+}

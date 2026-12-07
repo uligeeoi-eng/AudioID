@@ -1,0 +1,15 @@
+{
+  "cmd": "app.hello",
+  "cases": [
+    {
+      "name": "hello",
+      "args": {},
+      "ok": {
+        "protocol": 1,
+        "app_version": "1.0.0",
+        "algo_version": 1,
+        "android_api": 34
+      }
+    }
+  ]
+}

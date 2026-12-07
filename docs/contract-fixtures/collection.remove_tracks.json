@@ -1,0 +1,19 @@
+{
+  "cmd": "collection.remove_tracks",
+  "cases": [
+    {
+      "name": "remove",
+      "args": {
+        "id": 1,
+        "selection": {
+          "ids": [
+            1
+          ]
+        }
+      },
+      "ok": {
+        "removed": 1
+      }
+    }
+  ]
+}

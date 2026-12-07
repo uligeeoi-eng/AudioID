@@ -1,0 +1,46 @@
+{
+  "cmd": "history.list",
+  "cases": [
+    {
+      "name": "page",
+      "args": {
+        "offset": 0,
+        "limit": 100
+      },
+      "ok": {
+        "total": 1,
+        "rows": [
+          {
+            "id": 7,
+            "ts_ms": 1764582000000,
+            "track_id": 42,
+            "name": "Track_01.mp3",
+            "score": 37,
+            "position_ms": 31000
+          }
+        ]
+      }
+    },
+    {
+      "name": "search",
+      "args": {
+        "q": "track",
+        "offset": 0,
+        "limit": 50
+      },
+      "ok": {
+        "total": 1,
+        "rows": [
+          {
+            "id": 7,
+            "ts_ms": 1764582000000,
+            "track_id": 42,
+            "name": "Track_01.mp3",
+            "score": 37,
+            "position_ms": 31000
+          }
+        ]
+      }
+    }
+  ]
+}

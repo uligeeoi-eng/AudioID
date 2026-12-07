@@ -1,0 +1,55 @@
+{
+  "cmd": "listen.start",
+  "cases": [
+    {
+      "name": "state",
+      "args": {},
+      "ok": {
+        "state": "listening",
+        "since_ms": 1764582000000,
+        "window_ms": 10000,
+        "listened_ms": 2500,
+        "pause_left_ms": null,
+        "level_db": -42.5,
+        "confidence": 0.35,
+        "now_playing": {
+          "track_id": 42,
+          "name": "Track_01.mp3",
+          "position_ms": 31000
+        },
+        "degraded": [
+          "W_MIC_CLIPPING"
+        ],
+        "index": {
+          "tracks": 118,
+          "entries": 950000
+        },
+        "error": null
+      }
+    },
+    {
+      "name": "no_permission",
+      "args": {},
+      "err": {
+        "code": "E_PERMISSION",
+        "retryable": false,
+        "details": {}
+      },
+      "scenario": {
+        "perm": "denied"
+      }
+    },
+    {
+      "name": "index_empty",
+      "args": {},
+      "err": {
+        "code": "E_INDEX_EMPTY",
+        "retryable": false,
+        "details": {}
+      },
+      "scenario": {
+        "tracks": 0
+      }
+    }
+  ]
+}

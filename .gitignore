@@ -1,0 +1,13 @@
+# Rust
+rust/target/
+
+# Android / Gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.iml
+.idea/
+
+# Native libraries are produced by `cargo ndk` (Gradle task buildRust)
+android/app/src/main/jniLibs/
