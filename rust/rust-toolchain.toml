@@ -1,4 +1,4 @@
 [toolchain]
-channel = "1.85.0"        # pinned stable; bump in a separate PR (00 §13)
+channel = "1.97.0"        # pinned stable; bump in a separate commit (00 §13)
 components = ["rustfmt", "clippy"]
-targets = ["aarch64-linux-android", "armv7-linux-androideabi", "x86_64-linux-android"]
+targets = ["aarch64-linux-android"]

@@ -129,7 +129,7 @@ impl PeakDetector {
             let row = &self.ring[(t % RING as u64) as usize * N_BINS..][..N_BINS];
             // Same frame: only smaller `f'`; earlier frames: the whole window.
             let f_end = if t == c { f } else { f_hi + 1 };
-            if row[f_lo..f_end.max(f_lo)].iter().any(|&x| x == v) {
+            if row[f_lo..f_end.max(f_lo)].contains(&v) {
                 return true;
             }
         }

@@ -9,7 +9,7 @@ use std::io::{Read, Write};
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use zip::write::FileOptions;
+use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::db::collections::{self, MAX_COLLECTIONS};
@@ -85,7 +85,7 @@ pub fn read_manifest(file: File) -> Result<(ZipArchive<File>, Manifest)> {
     if ar.len() > MAX_ENTRIES {
         return Err(corrupt("too many entries"));
     }
-    if ar.file_names().any(|n| !entry_name_ok(n)) {
+    if ar.file_names().any(|n| !n.is_ok_and(|n| entry_name_ok(&n))) {
         return Err(corrupt("unexpected entry name"));
     }
     let manifest: Manifest = {
@@ -151,8 +151,8 @@ fn read_blob(ar: &mut ZipArchive<File>, r: &Record) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn stored() -> FileOptions {
-    FileOptions::default().compression_method(CompressionMethod::Stored)
+fn stored() -> SimpleFileOptions {
+    SimpleFileOptions::default().compression_method(CompressionMethod::Stored)
 }
 
 /// `pack.export_to_fd`. `collection_id` and `selection` are mutually exclusive.
@@ -280,7 +280,7 @@ pub fn export(
     let count = manifest.tracks.len();
     zip.start_file(
         "manifest.json",
-        FileOptions::default()
+        SimpleFileOptions::default()
             .compression_method(CompressionMethod::Deflated)
             .compression_level(Some(1)),
     )
@@ -665,7 +665,7 @@ mod tests {
             .unwrap();
         assert_eq!(t["details"]["uri_kind"], "none");
         // recognition works from imported data
-        b.call("index.rebuild", json!({})).unwrap();
+        b.rebuild_index();
         assert_eq!(
             b.call("library.stats", json!({})).unwrap()["index"]["tracks"],
             3

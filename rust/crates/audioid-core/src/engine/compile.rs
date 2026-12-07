@@ -826,7 +826,7 @@ impl CompileEngine {
                 let cancelled = || abort.load(Ordering::SeqCst) || me.shutdown.load(Ordering::SeqCst) || me.cancel_all.load(Ordering::SeqCst) || me.item_cancel.lock().contains(&id);
                 let mut progress = |bytes: u64| {
                     progress_at.store(now_ms(), Ordering::SeqCst);
-                    let pct = if size > 0 { (bytes.min(size) * 100 / size).min(99) as u8 } else { 0 };
+                    let pct = (bytes.min(size) * 100).checked_div(size).map_or(0, |p| p.min(99) as u8);
                     if let Some(cur) = me.q.lock().current.get_mut(&id) {
                         cur.1 = pct;
                     }

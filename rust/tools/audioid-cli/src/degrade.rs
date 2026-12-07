@@ -102,7 +102,7 @@ impl Biquad {
 
 fn band_pass(x: &mut [f32], rate: u32, lo: f32, hi: f32) {
     let fs = rate as f64;
-    let mut stages = vec![
+    let mut stages = [
         Biquad::new('h', fs, lo as f64),
         Biquad::new('h', fs, lo as f64),
         Biquad::new('l', fs, (hi as f64).min(fs * 0.49)),
