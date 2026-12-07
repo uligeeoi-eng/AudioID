@@ -68,7 +68,9 @@ class EventHub(
         consumers += consumer
     }
 
-    fun latest(name: String): StateFlow<CoreEvent?> = latestFlows.getOrPut(name) { MutableStateFlow(null) }
+    fun latest(name: String): StateFlow<CoreEvent?> = latestFlow(name)
+
+    private fun latestFlow(name: String): MutableStateFlow<CoreEvent?> = latestFlows.getOrPut(name) { MutableStateFlow(null) }
 
     /** Called by `HostImpl.onEvent` from Rust threads. */
     fun dispatch(json: String) {
@@ -104,7 +106,7 @@ class EventHub(
         }
         if (event.name in LATEST_NAMES) {
             if (event.name == "listen.level" && !isVisible()) return
-            latest(event.name).value = event
+            latestFlow(event.name).value = event
         } else {
             reliable.emit(event)   // no subscriber → dropped by SharedFlow; the store recovers via app.snapshot (seq gap)
         }
