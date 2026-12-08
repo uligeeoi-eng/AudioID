@@ -79,8 +79,6 @@ jobs:
     needs: rust
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    env:
-      HAS_RELEASE_KEY: ${{ secrets.AUDIOID_KEYSTORE_BASE64 != '' }}
     steps:
       # ── 1. Environment ───────────────────────────────────────────────────
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -171,17 +169,30 @@ jobs:
         run: ../tools/run-logged.sh manifest-permissions ./gradlew checkManifestPermissions -PskipRust --console=plain
 
       # ── 5. Full release build ────────────────────────────────────────────
+      # Android installs an update only if the new APK has the same signing key as the installed one.
+      # A throw-away key per run would make every build impossible to install over the previous one,
+      # so the build stops here instead of producing such an APK.
       - name: Prepare release signing key
-        if: env.HAS_RELEASE_KEY == 'true'
+        id: signing_key
         env:
           KEYSTORE_BASE64: ${{ secrets.AUDIOID_KEYSTORE_BASE64 }}
-        run: printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          KEYSTORE_PASSWORD: ${{ secrets.AUDIOID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.AUDIOID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.AUDIOID_KEY_PASSWORD }}
+        run: |
+          for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error title=Release signing key missing::Repository secret for ${name} is not set (AUDIOID_${name}). Add the four AUDIOID_* signing secrets, then run the workflow again."
+              exit 1
+            fi
+          done
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
 
       - name: gradlew clean + :app:assembleRelease
         id: assemble
         working-directory: android
         env:
-          AUDIOID_KEYSTORE_FILE: ${{ env.HAS_RELEASE_KEY == 'true' && format('{0}/release.keystore', runner.temp) || '' }}
+          AUDIOID_KEYSTORE_FILE: ${{ format('{0}/release.keystore', runner.temp) }}
           AUDIOID_KEYSTORE_PASSWORD: ${{ secrets.AUDIOID_KEYSTORE_PASSWORD }}
           AUDIOID_KEY_ALIAS: ${{ secrets.AUDIOID_KEY_ALIAS }}
           AUDIOID_KEY_PASSWORD: ${{ secrets.AUDIOID_KEY_PASSWORD }}
@@ -199,14 +210,13 @@ jobs:
       - name: Verify APK
         id: verify
         run: |
-          signing=unsigned; suffix=-unsigned
-          if [ "$HAS_RELEASE_KEY" = "true" ]; then signing=signed; suffix=""; fi
+          # Exactly one APK: a single ABI (arm64-v8a) and no split/test copies.
           mapfile -t apks < <(find android/app/build/outputs/apk/release -name '*.apk')
           test "${#apks[@]}" -eq 1
           version="$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' android/app/build.gradle.kts)"
-          apk="out/release/AudioID-${version}-arm64-v8a-release${suffix}.apk"
+          apk="out/release/AudioID-${version}-arm64-v8a-release.apk"
           cp "${apks[0]}" "$apk"
-          python3 tools/verify_apk.py "$apk" --signing "$signing" --report out/release/apk-verification.md
+          python3 tools/verify_apk.py "$apk" --signing signed --report out/release/apk-verification.md
 
       - name: Unstripped Rust symbols for ndk-stack
         id: symbols
@@ -224,25 +234,6 @@ jobs:
           fi
           echo "::notice title=Rust symbols::code of the unstripped library is identical to the one in the APK"
 
-      # Without a production key the release APK cannot be installed. This second copy goes through the
-      # same Gradle signing config with a throw-away key, only so that it can be tried on a phone.
-      - name: Installable TEST-signed copy (throw-away key)
-        id: test_signed
-        if: env.HAS_RELEASE_KEY != 'true'
-        working-directory: android
-        run: |
-          pass="$(openssl rand -hex 16)"
-          echo "::add-mask::$pass"
-          keytool -genkeypair -keystore "$RUNNER_TEMP/test.keystore" -storepass "$pass" -keypass "$pass" \
-            -alias test -keyalg RSA -keysize 3072 -validity 365 -dname "CN=AudioID CI TEST ONLY, O=Not a production key"
-          AUDIOID_KEYSTORE_FILE="$RUNNER_TEMP/test.keystore" AUDIOID_KEYSTORE_PASSWORD="$pass" \
-          AUDIOID_KEY_ALIAS=test AUDIOID_KEY_PASSWORD="$pass" \
-            ../tools/run-logged.sh assemble-test-signed ./gradlew :app:assembleRelease --console=plain
-          mkdir -p ../out/test-signed
-          apk=../out/test-signed/AudioID-arm64-v8a-TEST-SIGNED-not-for-production.apk
-          cp app/build/outputs/apk/release/app-release.apk "$apk"
-          python3 ../tools/verify_apk.py "$apk" --signing signed --report ../out/test-signed/apk-verification.md
-
       # ── 7. Results ───────────────────────────────────────────────────────
       - name: Build report and diagnostics
         if: always()
@@ -257,11 +248,8 @@ jobs:
             echo
             echo "- Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
             echo "- Commit: ${GITHUB_SHA} (${GITHUB_REF_NAME})"
-            if [ "$HAS_RELEASE_KEY" = "true" ]; then
-              echo "- Signing: release key from repository secrets"
-            else
-              echo "- Signing: **no release key configured**, the release APK is UNSIGNED"
-            fi
+            echo "- Signing: release key from repository secrets (same key in every build, so updates install over the previous one)"
+            echo "- versionCode: ${GITHUB_RUN_NUMBER} (run number, increases with every build)"
             echo
             echo '```'; cat out/diagnostics/tool-versions.txt 2>/dev/null; echo '```'
             echo
@@ -278,7 +266,7 @@ jobs:
           cp android/app/build/outputs/mapping/release/mapping.txt out/diagnostics/ 2>/dev/null || true
           cp -r android/app/build/reports out/diagnostics/ 2>/dev/null || true
           cp -r android/app/build/test-results out/diagnostics/ 2>/dev/null || true
-          rm -f "$RUNNER_TEMP/release.keystore" "$RUNNER_TEMP/test.keystore"
+          rm -f "$RUNNER_TEMP/release.keystore"
 
       - name: Upload release APK
         if: steps.verify.outcome == 'success'
@@ -286,14 +274,6 @@ jobs:
         with:
           name: AudioID-Android-ARM64-Release
           path: out/release/
-          if-no-files-found: error
-
-      - name: Upload TEST-signed APK
-        if: steps.test_signed.outcome == 'success'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: AudioID-Android-ARM64-TestSigned
-          path: out/test-signed/
           if-no-files-found: error
 
       - name: Upload diagnostics

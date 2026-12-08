@@ -16,7 +16,9 @@ android {
         applicationId = "com.audioid.app"      // project name changes in one line (00 header)
         minSdk = 28                             // Android 9+ (D-11)
         targetSdk = 36
-        versionCode = 1
+        // Android installs an update only over an APK with a lower versionCode. CI passes the workflow run
+        // number (always increasing); local builds keep 1.
+        versionCode = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toIntOrNull() ?: 1
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += "arm64-v8a" }     // single-ABI APK (I-19)
