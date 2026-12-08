@@ -75,7 +75,6 @@
     <string name="cd_listen">Слухати</string>
     <string name="cd_select_all">Вибрати все</string>
     <string name="cd_sort">Сортування</string>
-    <string name="cd_source_missing">Файл-джерело недоступний</string>
     <string name="cd_stop">Зупинити</string>
     <string name="compile_add_hint">Додайте пісні через «+» у Бібліотеці</string>
     <string name="compile_cancel_confirm">Скасувати компіляцію</string>
