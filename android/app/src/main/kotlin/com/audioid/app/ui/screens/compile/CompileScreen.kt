@@ -50,7 +50,6 @@ import com.audioid.app.ui.nav.Route
 import com.audioid.app.ui.screens.AppBanners
 import com.audioid.app.ui.screens.BannerActions
 import com.audioid.app.ui.store.AppStore
-import com.audioid.app.ui.theme.AudioShapes
 import com.audioid.app.ui.theme.Ui
 
 @Composable
@@ -134,7 +133,7 @@ fun CompileScreen(store: AppStore, vm: CompileViewModel, onBack: () -> Unit) {
                 else -> stringResource(R.string.compile_done_sub, Formatters.duration(row.durationMs, row.durationExact))
             }
             ListRow(
-                selected = on, shape = AudioShapes.row, bordered = true, minHeight = 60.dp, modifier = Modifier.padding(bottom = 8.dp),
+                selected = on, minHeight = 60.dp,
                 onClick = { if (sel != null) vm.toggle(row.id) }, onLongClick = { vm.enterSelection(row.id) },
             ) {
                 if (sel != null) CheckCircle(on)

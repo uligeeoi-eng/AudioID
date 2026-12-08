@@ -40,7 +40,6 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
@@ -118,7 +117,10 @@ fun SubTitle(text: String) {
 // ---------- chips, bars, cards ----------
 @Composable
 fun Chip(text: String, tone: Tone, modifier: Modifier = Modifier) {
-    Box(modifier.clip(CircleShape).background(toneBg(tone)).padding(horizontal = 10.dp, vertical = 3.dp)) {
+    // Only warnings and errors get a filled pill; other statuses are plain coloured text, so a long list stays calm.
+    val filled = tone == Tone.Warn || tone == Tone.Err
+    val frame = if (filled) Modifier.clip(CircleShape).background(toneBg(tone)).padding(horizontal = 8.dp, vertical = 2.dp) else Modifier
+    Box(modifier.then(frame)) {
         Txt(text, size = 12.sp, weight = FontWeight.Medium, color = toneFg(tone), maxLines = 1)
     }
 }
@@ -179,7 +181,7 @@ fun CheckCircle(on: Boolean) {
 @Composable
 fun Header(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     Row(
-        modifier.fillMaxWidth().heightIn(min = 76.dp).padding(horizontal = 22.dp),
+        modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         content = content,
@@ -188,7 +190,7 @@ fun Header(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Un
 
 @Composable
 fun HeaderTitle(text: String, modifier: Modifier = Modifier) =
-    Txt(text, modifier.semantics { heading() }, 30.sp, FontWeight.Light, maxLines = 1)
+    Txt(text, modifier.semantics { heading() }, 26.sp, FontWeight.Medium, maxLines = 1)
 
 @Composable
 fun IconBtn(
@@ -279,11 +281,17 @@ fun AudioButton(
     val c = Ui.c
     val (bg, fg) = when (kind) {
         BtnKind.Primary -> c.ac to c.on
-        BtnKind.Ghost -> c.sf2 to c.tx
-        BtnKind.Danger -> c.erb to c.er
+        BtnKind.Ghost -> Color.Transparent to c.tx
+        BtnKind.Danger -> Color.Transparent to c.er
+    }
+    val outline = when (kind) {
+        BtnKind.Primary -> null
+        BtnKind.Ghost -> c.ln
+        BtnKind.Danger -> c.er.copy(alpha = .5f)
     }
     Box(
         modifier.height(48.dp).alpha(if (enabled) 1f else .4f).clip(AudioShapes.control).background(bg)
+            .then(if (outline != null) Modifier.border(1.dp, outline, AudioShapes.control) else Modifier)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 22.dp),
         contentAlignment = Alignment.Center,
     ) { Txt(text, weight = FontWeight.SemiBold, color = fg, maxLines = 1) }
@@ -384,21 +392,12 @@ fun FilterChip(text: String, on: Boolean, onClick: () -> Unit) {
 }
 
 // ---------- list rows ----------
-fun groupShape(i: Int, n: Int, r: Dp = 18.dp): Shape = when {
-    n == 1 -> RoundedCornerShape(r)
-    i == 0 -> RoundedCornerShape(topStart = r, topEnd = r)
-    i == n - 1 -> RoundedCornerShape(bottomStart = r, bottomEnd = r)
-    else -> androidx.compose.ui.graphics.RectangleShape
-}
-
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ListRow(
     selected: Boolean,
-    shape: Shape,
     modifier: Modifier = Modifier,
-    divider: Boolean = false,
-    bordered: Boolean = false,
+    divider: Boolean = true,
     minHeight: Dp = 64.dp,
     rowIndex: Int? = null,
     stateText: String? = null,
@@ -408,9 +407,8 @@ fun ListRow(
 ) {
     val c = Ui.c
     Row(
-        modifier.fillMaxWidth().heightIn(min = minHeight).clip(shape)
-            .background(if (selected) c.acb else c.sf)
-            .then(if (bordered) Modifier.border(1.dp, c.ln, shape) else Modifier)
+        modifier.fillMaxWidth().heightIn(min = minHeight)
+            .background(if (selected) c.acb else Color.Transparent)
             .drawBehind {
                 if (divider) drawLine(c.ln, Offset(16.dp.toPx(), size.height), Offset(size.width, size.height), 1.dp.toPx())
             }

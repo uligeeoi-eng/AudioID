@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Window background before Compose draws (no flash). Align with the UI background token (01 §3). -->
-    <color name="audioid_window_background">#EDEEEC</color>
+    <color name="audioid_window_background">#F4F6F6</color>
     <color name="audioid_launcher_background">#101318</color>
-    <color name="audioid_notification_accent">#3D8BFF</color>
+    <color name="audioid_notification_accent">#3CC6BE</color>
 </resources>

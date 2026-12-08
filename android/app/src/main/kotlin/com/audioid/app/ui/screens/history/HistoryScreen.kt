@@ -35,7 +35,6 @@ import com.audioid.app.ui.components.Txt
 import com.audioid.app.ui.components.rememberTexts
 import com.audioid.app.ui.format.Formatters
 import com.audioid.app.ui.model.HistoryRow
-import com.audioid.app.ui.theme.AudioShapes
 import com.audioid.app.ui.theme.Ui
 
 /** History (reached from Listen). Tap a row -> [onOpenSong] (Library, "Усі пісні", filtered by that name). */
@@ -79,7 +78,7 @@ fun HistoryScreen(vm: HistoryViewModel, onBack: () -> Unit, onOpenSong: (History
             }
             val on = sel?.contains(x.id) == true
             ListRow(
-                selected = on, shape = AudioShapes.row, bordered = true, minHeight = 60.dp, rowIndex = index,
+                selected = on, minHeight = 60.dp, rowIndex = index,
                 modifier = Modifier.padding(bottom = 8.dp),
                 onClick = { if (sel != null) vm.toggle(x.id) else if (x.trackId != null) onOpenSong(x) },
                 onLongClick = { vm.enterSelection(x.id) },

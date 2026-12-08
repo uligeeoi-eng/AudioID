@@ -225,13 +225,13 @@ private fun MainScaffold(store: AppStore) {
 private fun BottomBar(route: Route, onLibrary: () -> Unit, onListen: () -> Unit, onSettings: () -> Unit) {
     val c = Ui.c
     Column(
-        Modifier.fillMaxWidth().background(c.sf).drawBehind {
+        Modifier.fillMaxWidth().background(c.bg).drawBehind {
             drawLine(c.ln, androidx.compose.ui.geometry.Offset(0f, 0f), androidx.compose.ui.geometry.Offset(size.width, 0f), 1.dp.toPx())
         }.navigationBarsPadding(),
     ) {
-        Row(Modifier.fillMaxWidth().height(68.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().height(64.dp), verticalAlignment = Alignment.CenterVertically) {
             NavTab(Ic.Lib, stringResource(R.string.nav_library), route == Route.Library || route == Route.Compile, Modifier.weight(1f), onLibrary)
-            ListenFab(route == Route.Listen || route == Route.History, onListen)
+            NavTab(Ic.Note, stringResource(R.string.nav_listen), route == Route.Listen || route == Route.History, Modifier.weight(1f), onListen)
             NavTab(Ic.Settings, stringResource(R.string.nav_settings), route == Route.Settings, Modifier.weight(1f), onSettings)
         }
     }
@@ -247,18 +247,4 @@ private fun NavTab(icon: ImageVector, label: String, on: Boolean, modifier: Modi
         Icon(icon, null, tint = if (on) c.ac else c.t2, modifier = Modifier.size(26.dp))
         Txt(label, size = 12.sp, weight = if (on) FontWeight.Medium else FontWeight.Normal, color = if (on) c.ac else c.t2, maxLines = 1)
     }
-}
-
-/** Raised round Listen button in the middle of the bar. */
-@Composable
-private fun ListenFab(on: Boolean, onClick: () -> Unit) {
-    val c = Ui.c
-    val label = stringResource(R.string.nav_listen)
-    Box(
-        Modifier.padding(horizontal = 12.dp).offset(y = (-15).dp).size(62.dp)
-            .drawBehind { drawCircle(c.bg, radius = size.minDimension / 2 + 6.dp.toPx()) }
-            .clip(CircleShape).background(if (on) c.ac else c.sf2)
-            .clickable(role = Role.Tab, onClick = onClick).semantics { selected = on; contentDescription = label },
-        contentAlignment = Alignment.Center,
-    ) { Icon(Ic.Note, null, tint = if (on) c.on else c.t2, modifier = Modifier.size(26.dp)) }
 }

@@ -6,7 +6,7 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
-/** Design tokens taken from the approved mockup (dark is the default look). */
+/** Design tokens (01 §3): graphite neutrals, one teal accent for actions and selection, separate colours for states. */
 @Immutable
 class AudioColors(
     val bg: Color, val sf: Color, val sf2: Color, val ln: Color,
@@ -18,23 +18,23 @@ class AudioColors(
 
 private fun palette(dark: Boolean): AudioColors =
     if (dark) {
-        val ac = Color(0xFFE8B76A); val ok = Color(0xFFA5CF86); val er = Color(0xFFF28B76)
+        val ac = Color(0xFF3CC6BE); val ok = Color(0xFF8FCB5A); val wn = Color(0xFFE5B454); val er = Color(0xFFF2726F)
         AudioColors(
-            bg = Color(0xFF14110F), sf = Color(0xFF1E1A17), sf2 = Color(0xFF2A2420),
-            ln = Color(0xFFFFECD6).copy(alpha = .11f), tx = Color(0xFFF2EAE0), t2 = Color(0xFFA89C90),
-            ac = ac, on = Color(0xFF1A1100), ok = ok, wn = ac, er = er,
+            bg = Color(0xFF0F1214), sf = Color(0xFF161A1D), sf2 = Color(0xFF1E2327), ln = Color(0xFF2B3237),
+            tx = Color(0xFFE8ECEE), t2 = Color(0xFF97A3AA),
+            ac = ac, on = Color(0xFF04201E), ok = ok, wn = wn, er = er,
             acb = ac.copy(alpha = .14f), acb2 = ac.copy(alpha = .06f),
-            okb = ok.copy(alpha = .13f), wnb = ac.copy(alpha = .09f),
+            okb = ok.copy(alpha = .13f), wnb = wn.copy(alpha = .13f),
             erb = er.copy(alpha = .13f), dark = true,
         )
     } else {
-        val ac = Color(0xFF8A5A14); val ok = Color(0xFF3F6B22); val er = Color(0xFFB3361F)
+        val ac = Color(0xFF0B7A75); val ok = Color(0xFF3F7D1E); val wn = Color(0xFF8F6200); val er = Color(0xFFC0392B)
         AudioColors(
-            bg = Color(0xFFEDEEEC), sf = Color(0xFFFAFAF8), sf2 = Color(0xFFE0E1DD),
-            ln = Color(0xFF1B1714).copy(alpha = .13f), tx = Color(0xFF1B1714), t2 = Color(0xFF5E564F),
-            ac = ac, on = Color(0xFFFFFBF5), ok = ok, wn = ac, er = er,
+            bg = Color(0xFFF4F6F6), sf = Color(0xFFFCFDFD), sf2 = Color(0xFFE9EDEE), ln = Color(0xFFD5DCDE),
+            tx = Color(0xFF12181A), t2 = Color(0xFF53616A),
+            ac = ac, on = Color(0xFFF4FCFB), ok = ok, wn = wn, er = er,
             acb = ac.copy(alpha = .11f), acb2 = ac.copy(alpha = .05f),
-            okb = ok.copy(alpha = .11f), wnb = ac.copy(alpha = .08f),
+            okb = ok.copy(alpha = .11f), wnb = wn.copy(alpha = .11f),
             erb = er.copy(alpha = .09f), dark = false,
         )
     }

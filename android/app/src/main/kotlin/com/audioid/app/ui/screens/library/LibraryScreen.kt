@@ -63,7 +63,6 @@ import com.audioid.app.ui.components.TextBtn
 import com.audioid.app.ui.components.Tile
 import com.audioid.app.ui.components.Tone
 import com.audioid.app.ui.components.Txt
-import com.audioid.app.ui.components.groupShape
 import com.audioid.app.ui.components.rememberTexts
 import com.audioid.app.ui.format.Formatters
 import com.audioid.app.ui.i18n.Texts
@@ -233,7 +232,7 @@ fun LibraryScreen(store: AppStore, vm: LibraryViewModel, onOpenCompile: () -> Un
             ) { index, row ->
                 val on = sel?.contains(row.id) == true
                 ListRow(
-                    selected = on, shape = groupShape(index, total), divider = index < total - 1, rowIndex = index, stateText = t.status(row.status),
+                    selected = on, divider = index < total - 1, rowIndex = index, stateText = t.status(row.status),
                     onClick = {
                         if (sel != null || ui.addTargetId != null) vm.toggle(row.id)
                         else sheet = LibUi.SongActions(row.id, row.name, row.status.wire)
@@ -422,7 +421,7 @@ private fun RootList(
         itemsIndexed(rows, key = { _, r -> r.id }) { i, r ->
             val on = selection?.contains(r.id) == true
             ListRow(
-                selected = on, shape = groupShape(i, rows.size), divider = i < rows.size - 1, rowIndex = i,
+                selected = on, divider = i < rows.size - 1, rowIndex = i,
                 onClick = { if (selection != null) onToggle(r.id) else if (r.all) onOpenAll() else onOpen(r.id) },
                 onLongClick = { if (!r.all && selection == null) onLong(r.id) },
             ) {
