@@ -250,9 +250,10 @@ fun LibraryScreen(store: AppStore, vm: LibraryViewModel, onOpenCompile: () -> Un
                             t.dupKind(row.dup.kind)?.let { kind -> Chip(kind, Tone.Warn, Modifier.clickable(role = Role.Button) { vm.showDetail(row.id) }) }
                         }
                     }
-                    // right: short compile date, or a warning icon (duplicate / source gone)
-                    if (row.dup.kind != null || !row.sourceOk) {
-                        Icon(Ic.Warn, stringResource(if (!row.sourceOk) R.string.cd_source_missing else R.string.cd_duplicate), tint = Ui.c.wn, modifier = Modifier.size(22.dp))
+                    // right: a warning for a duplicate, otherwise the compile date. A missing source file is not shown
+                    // here: tracks imported from a pack never have it, and recognition still works.
+                    if (row.dup.kind != null) {
+                        Icon(Ic.Warn, stringResource(R.string.cd_duplicate), tint = Ui.c.wn, modifier = Modifier.size(22.dp))
                     } else row.compiledAtMs?.let { Mut(Formatters.date(it)) }
                 }
             }
