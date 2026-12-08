@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -42,7 +41,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
@@ -231,7 +229,7 @@ private fun BottomBar(route: Route, onLibrary: () -> Unit, onListen: () -> Unit,
             drawLine(c.ln, androidx.compose.ui.geometry.Offset(0f, 0f), androidx.compose.ui.geometry.Offset(size.width, 0f), 1.dp.toPx())
         }.navigationBarsPadding(),
     ) {
-        Row(Modifier.fillMaxWidth().height(64.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().height(68.dp), verticalAlignment = Alignment.CenterVertically) {
             NavTab(Ic.Lib, stringResource(R.string.nav_library), route == Route.Library || route == Route.Compile, Modifier.weight(1f), onLibrary)
             ListenFab(route == Route.Listen || route == Route.History, onListen)
             NavTab(Ic.Settings, stringResource(R.string.nav_settings), route == Route.Settings, Modifier.weight(1f), onSettings)
@@ -246,11 +244,8 @@ private fun NavTab(icon: ImageVector, label: String, on: Boolean, modifier: Modi
         modifier.fillMaxHeight().clickable(role = Role.Tab, onClick = onClick).semantics { selected = on; contentDescription = label },
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
-        Box(
-            Modifier.width(56.dp).height(30.dp).clip(CircleShape).background(if (on) c.acb else Color.Transparent),
-            contentAlignment = Alignment.Center,
-        ) { Icon(icon, null, tint = if (on) c.ac else c.t2, modifier = Modifier.size(24.dp)) }
-        Txt(label, size = 12.sp, weight = FontWeight.Medium, color = if (on) c.tx else c.t2, maxLines = 1)
+        Icon(icon, null, tint = if (on) c.ac else c.t2, modifier = Modifier.size(26.dp))
+        Txt(label, size = 12.sp, weight = if (on) FontWeight.Medium else FontWeight.Normal, color = if (on) c.ac else c.t2, maxLines = 1)
     }
 }
 
@@ -262,7 +257,6 @@ private fun ListenFab(on: Boolean, onClick: () -> Unit) {
     Box(
         Modifier.padding(horizontal = 12.dp).offset(y = (-15).dp).size(62.dp)
             .drawBehind { drawCircle(c.bg, radius = size.minDimension / 2 + 6.dp.toPx()) }
-            .then(if (on) Modifier.shadow(10.dp, CircleShape, ambientColor = c.glow, spotColor = c.glow) else Modifier)
             .clip(CircleShape).background(if (on) c.ac else c.sf2)
             .clickable(role = Role.Tab, onClick = onClick).semantics { selected = on; contentDescription = label },
         contentAlignment = Alignment.Center,

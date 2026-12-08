@@ -31,6 +31,6 @@ fun AudioIdTheme(mode: ThemeMode, content: @Composable () -> Unit) {
         )
     }
     CompositionLocalProvider(LocalAudioColors provides c) {
-        MaterialTheme(colorScheme = scheme, content = content)
+        MaterialTheme(colorScheme = scheme, typography = AudioTypography, content = content)
     }
 }

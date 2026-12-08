@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.audioid.app.ui.theme.Geologica
 import com.audioid.app.ui.theme.Ui
 
 /** Chip colour roles. */
@@ -92,8 +93,7 @@ fun Mut(text: String, modifier: Modifier = Modifier, color: Color = Ui.c.t2, ali
 @Composable
 fun SectionTitle(text: String) {
     Text(
-        text = text.uppercase(), color = Ui.c.t2, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-        letterSpacing = .7.sp,
+        text = text, color = Ui.c.t2, fontSize = 13.sp, fontWeight = FontWeight.Medium,
         modifier = Modifier.padding(start = 4.dp, top = 24.dp, bottom = 8.dp).semantics { heading() },
     )
 }
@@ -101,7 +101,7 @@ fun SectionTitle(text: String) {
 @Composable
 fun SubTitle(text: String) {
     Text(
-        text = text, color = Ui.c.t2, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = .5.sp,
+        text = text, color = Ui.c.t2, fontSize = 13.sp, fontWeight = FontWeight.Medium,
         modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 8.dp).semantics { heading() },
     )
 }
@@ -143,12 +143,14 @@ fun Bar(progress: () -> Float, modifier: Modifier = Modifier, color: Color = Ui.
     )
 }
 
+/** Flat section with a hairline on top (mockup `.card`); the name is kept for its callers. */
 @Composable
 fun AudioCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    val c = Ui.c
-    val shape = RoundedCornerShape(18.dp)
+    val line = Ui.c.ln
     Column(
-        modifier.fillMaxWidth().clip(shape).background(c.sf).border(1.dp, c.ln, shape).padding(18.dp),
+        modifier.fillMaxWidth()
+            .drawBehind { drawLine(line, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }
+            .padding(vertical = 16.dp),
         content = content,
     )
 }
@@ -176,7 +178,7 @@ fun CheckCircle(on: Boolean) {
 @Composable
 fun Header(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     Row(
-        modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 20.dp),
+        modifier.fillMaxWidth().heightIn(min = 76.dp).padding(horizontal = 22.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         content = content,
@@ -185,7 +187,7 @@ fun Header(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Un
 
 @Composable
 fun HeaderTitle(text: String, modifier: Modifier = Modifier) =
-    Txt(text, modifier.semantics { heading() }, 22.sp, FontWeight.SemiBold, maxLines = 1)
+    Txt(text, modifier.semantics { heading() }, 30.sp, FontWeight.Light, maxLines = 1)
 
 @Composable
 fun IconBtn(
@@ -315,7 +317,7 @@ fun AudioField(value: String, onChange: (String) -> Unit, placeholder: String, m
         value = value,
         onValueChange = { if (it.length <= maxLen) onChange(it) },
         singleLine = true,
-        textStyle = TextStyle(color = c.tx, fontSize = 15.sp),
+        textStyle = TextStyle(color = c.tx, fontSize = 15.sp, fontFamily = Geologica),
         cursorBrush = SolidColor(c.ac),
         modifier = modifier.fillMaxWidth(),
         decorationBox = { inner ->

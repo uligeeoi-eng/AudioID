@@ -48,21 +48,23 @@ UI бачить shell лише як `CoreApi` (00 §8.6). Екземпляр п�
 
 Стриманий, сучасний, без декоративних елементів: плоскі поверхні, 1 акцентний колір, статусні кольори, мінімум тіней (лише `ModalBottomSheet`/діалоги). **Темна за замовчуванням, адаптивна:** `ui.theme` = `system` (за `isSystemInDarkTheme()`) / `dark` / `light`; зміна приходить через `settings.changed` і застосовується одразу. Dynamic color (Material You) **не** використовується — лише токени нижче.
 
+Значення взято з оновленого макета (2026-12-08). Токени `glow` і окремий `warn` прибрано: `warn` = `accent`.
+
 | Токен | Dark | Light |
 |---|---|---|
-| `bg` | `#0E1116` | `#F6F7F9` |
-| `surface` | `#151A21` | `#FFFFFF` |
-| `surface-2` | `#1C232C` | `#EEF1F5` |
-| `border` | `#2A333E` | `#D8DEE6` |
-| `text` | `#E6EAF0` | `#12161C` |
-| `text-2` | `#9AA6B4` | `#566170` |
-| `accent` | `#5B9CFF` | `#1F6FEB` |
-| `ok` | `#4CC38A` | `#1E8E5A` |
-| `warn` | `#E5B454` | `#9A6A00` |
-| `err` | `#F2726F` | `#C62F2B` |
+| `bg` | `#14110F` | `#EDEEEC` |
+| `surface` | `#1E1A17` | `#FAFAF8` |
+| `surface-2` | `#2A2420` | `#E0E1DD` |
+| `border` | `#FFECD6` @ 11 % | `#1B1714` @ 13 % |
+| `text` | `#F2EAE0` | `#1B1714` |
+| `text-2` | `#A89C90` | `#5E564F` |
+| `accent` (і `warn`) | `#E8B76A` | `#8A5A14` |
+| `on-accent` | `#1A1100` | `#FFFFFF` |
+| `ok` | `#A5CF86` | `#3F6B22` |
+| `err` | `#F28B76` | `#B3361F` |
 
 **Мапінг на Material 3 (`AudioIdTheme`):** `background`=bg, `surface`=surface, `surfaceVariant`=surface-2, `outline`=border, `onBackground`/`onSurface`=text, `onSurfaceVariant`=text-2, `primary`=accent (`onPrimary` — контрастний до нього), `error`=err; `ok` і `warn` — власний `StatusColors` через `CompositionLocal`. Токени живуть в одному місці (`Color.kt`).
-Простір — сітка 4 dp (`s1..s6` = 4/8/12/16/24/32). Радіуси: 8 / 12 dp / повне округлення. Шрифт: системний (`FontFamily.Default`, без вбудованих шрифтів); розміри 12/14/16/20/28 **sp** (поважати системний масштаб шрифту, перевірити на 200 %). Анімації ≤ 150 мс; повністю вимикаються, коли системний масштаб анімацій = 0 (`Settings.Global.ANIMATOR_DURATION_SCALE`).
+Простір — сітка 4 dp (`s1..s6` = 4/8/12/16/24/32). Радіуси: 8 / 12 dp / повне округлення. Шрифт: Geologica (variable, OFL, `res/font/geologica.ttf`), підключений як типографіка Material 3 через `AudioTypography` (`Type.kt`); ліцензія в `assets/licenses/`. Розміри 12/14/16/20/28 **sp** (поважати системний масштаб шрифту, перевірити на 200 %). Анімації ≤ 150 мс; повністю вимикаються, коли системний масштаб анімацій = 0 (`Settings.Global.ANIMATOR_DURATION_SCALE`).
 **Insets:** `Scaffold` + `WindowInsets.safeDrawing`: шапка й нижня навігація додають системні панелі та виріз; `imePadding()` на екранах із полями вводу. `AudioIdRoot` викликає `enableEdgeToEdge(…)` через `SideEffect` за поточною темою (стиль іконок системних панелей на API 28–29, 03 §11). Фон вікна в `Theme.AudioId` = токен `bg` (без білого спалаху при старті).
 **Доступність:** контраст тексту ≥ 4.5:1, цільові елементи ≥ 48×48 dp (`minimumInteractiveComponentSize`).
 

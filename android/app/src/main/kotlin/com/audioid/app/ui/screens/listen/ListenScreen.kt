@@ -30,7 +30,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringResource
@@ -273,10 +272,8 @@ private fun Stage(store: AppStore, run: ListenRun, disabled: Boolean, onClick: (
         Box(
             Modifier.alpha(if (disabled) .7f else 1f).size(128.dp)
                 .drawBehind {
-                    drawCircle(c.acb2, radius = size.minDimension / 2 + 30.dp.toPx())
                     drawCircle(c.acb, radius = size.minDimension / 2 + 14.dp.toPx())
                 }
-                .shadow(16.dp, CircleShape, ambientColor = c.glow, spotColor = c.glow)
                 .clip(CircleShape).background(c.ac)
                 .clickable(enabled = !disabled, role = Role.Button, onClick = onClick)
                 .semantics { contentDescription = desc },
