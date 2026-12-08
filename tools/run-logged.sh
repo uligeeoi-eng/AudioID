@@ -10,7 +10,7 @@ mkdir -p "$logs"
 status="${PIPESTATUS[0]}"
 if [ "$status" -ne 0 ]; then
   excerpt="$(
-    { grep -E -A3 '^e: |^error|\) FAILED|^FAILURE|What went wrong|panicked at|Error:|Exception:' "$logs/$name.log" | head -c 24000
+    { grep -E -A3 '^e: |^error|FAILED$|^FAILURE|What went wrong|panicked at|Error:|Exception:' "$logs/$name.log" | head -c 24000
       echo '--- last lines ---'
       tail -n 30 "$logs/$name.log" | tail -c 6000
     } | sed 's/%/%25/g; s/\r//g' | awk '{printf "%s%%0A", $0}'
