@@ -52,10 +52,10 @@ cargo run -p audioid-cli --release -- eval         --lib /tmp/lib --report /tmp/
 cargo run -p audioid-cli --release -- bench        --lib /tmp/lib
 
 # Android (потрібен NDK і cargo-ndk)
-cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 build --release -p audioid-jni
+cargo ndk --platform 28 -t arm64-v8a build --release -p audioid-jni
 #   інший пакет Kotlin:  AUDIOID_NATIVE_CLASS=org/acme/app/nativebridge/NativeCore  cargo ndk ...
 #   (HostCallbacks береться з того ж пакета, або AUDIOID_HOST_CLASS=…)
-# архів символів для ndk-stack:  --profile release-symbols
+# символи для ndk-stack: Gradle (buildRust) лишає unstripped .so у target/aarch64-linux-android/release/ (I-22)
 ```
 
 ## Контракт для інших частин проєкту (що Kotlin має знати)

@@ -210,20 +210,19 @@ jobs:
 
       - name: Unstripped Rust symbols for ndk-stack
         id: symbols
-        working-directory: rust
         run: |
-          ../tools/run-logged.sh cargo-ndk-symbols cargo ndk --platform 28 -t arm64-v8a \
-            build --profile release-symbols --locked -p audioid-jni
-          cp target/aarch64-linux-android/release-symbols/libaudioid_jni.so ../out/diagnostics/libaudioid_jni.unstripped.so
+          lib=rust/target/aarch64-linux-android/release/libaudioid_jni.so   # left there by Gradle's buildRust
           bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          "$bin/llvm-readelf" -S ../out/diagnostics/libaudioid_jni.unstripped.so | grep -qE '\.symtab'
-          "$bin/llvm-objcopy" --dump-section .text="$RUNNER_TEMP/text.unstripped" ../out/diagnostics/libaudioid_jni.unstripped.so /dev/null
-          "$bin/llvm-objcopy" --dump-section .text="$RUNNER_TEMP/text.release" target/aarch64-linux-android/release/libaudioid_jni.so /dev/null
-          if cmp -s "$RUNNER_TEMP/text.unstripped" "$RUNNER_TEMP/text.release"; then
-            echo "::notice title=Rust symbols::.text of the unstripped library is identical to the release one"
-          else
-            echo "::warning title=Rust symbols::.text of the unstripped library differs from the release one; symbolication may be inexact"
+          "$bin/llvm-readelf" -S "$lib" | grep -E '\.symtab' >/dev/null
+          cp "$lib" out/diagnostics/libaudioid_jni.unstripped.so
+          unzip -p out/release/*.apk lib/arm64-v8a/libaudioid_jni.so > "$RUNNER_TEMP/shipped.so"
+          "$bin/llvm-objcopy" --dump-section .text="$RUNNER_TEMP/text.shipped" "$RUNNER_TEMP/shipped.so" /dev/null
+          "$bin/llvm-objcopy" --dump-section .text="$RUNNER_TEMP/text.unstripped" "$lib" /dev/null
+          if ! cmp -s "$RUNNER_TEMP/text.shipped" "$RUNNER_TEMP/text.unstripped"; then
+            echo "::error title=Rust symbols::code of the unstripped library does not match the one in the APK"
+            exit 1
           fi
+          echo "::notice title=Rust symbols::code of the unstripped library is identical to the one in the APK"
 
       # Without a production key the release APK cannot be installed. This second copy goes through the
       # same Gradle signing config with a throw-away key, only so that it can be tried on a phone.

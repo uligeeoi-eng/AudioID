@@ -114,6 +114,11 @@ val buildRust by tasks.registering(Exec::class) {
         "-o", file("src/main/jniLibs").absolutePath,
         "build", "--release", "-p", "audioid-jni",
     )
+    // The release profile strips (rust/Cargo.toml). Here the symbols are kept, so that
+    // rust/target/aarch64-linux-android/release/libaudioid_jni.so is the very binary that ships (for ndk-stack);
+    // AGP strips the copy that goes into the APK, and tools/verify_apk.py checks that it did (I-22).
+    environment("CARGO_PROFILE_RELEASE_STRIP", "none")
+    environment("CARGO_PROFILE_RELEASE_DEBUG", "line-tables-only")
     // cargo-ndk must use the same NDK as AGP (`ndkVersion`), not whatever the machine defaults to.
     val ndkDirectory = androidComponents.sdkComponents.ndkDirectory
     doFirst { environment("ANDROID_NDK_HOME", ndkDirectory.get().asFile.absolutePath) }

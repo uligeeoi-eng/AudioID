@@ -117,6 +117,8 @@ def main():
 
         if JNI_LIB in names:
             so = Path(tmp) / JNI_LIB
+            _, sections = run(llvm / "llvm-readelf", "-S", so)
+            check("libaudioid_jni.so is stripped in the APK", ".symtab" not in sections and ".debug_" not in sections)
             _, symbols = run(llvm / "llvm-nm", "-D", "--defined-only", so)
             check("libaudioid_jni.so exports JNI_OnLoad", re.search(r"\sT JNI_OnLoad$", symbols, re.M))
             blob = so.read_bytes()
