@@ -4,16 +4,27 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      variant:
+        description: >-
+          checked = release APK plus all tests and checks (slower).
+          optimized = the same release APK without tests, lint and clippy (faster).
+          Both use the same key and the same versionCode counter, so each installs over the other.
+        type: choice
+        options: [checked, optimized]
+        default: checked
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.variant }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Pinned tool versions. Rust: rust/rust-toolchain.toml. Gradle: android/gradle/wrapper.
 env:
+  # Pushes and pull requests always run the checked variant.
+  VARIANT: ${{ inputs.variant || 'checked' }}
   JAVA_VERSION: "17"
   NDK_VERSION: "28.2.13676358"          # keep equal to `ndkVersion` in android/app/build.gradle.kts
   BUILD_TOOLS_VERSION: "35.0.0"
@@ -29,6 +40,7 @@ defaults:
 jobs:
   rust:
     name: Rust checks
+    if: ${{ inputs.variant != 'optimized' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -77,6 +89,8 @@ jobs:
   android:
     name: ARM64 release APK
     needs: rust
+    # The rust job is skipped in the optimized variant; a failed or cancelled rust job still stops the build.
+    if: ${{ !cancelled() && (needs.rust.result == 'success' || needs.rust.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -134,8 +148,11 @@ jobs:
           } | tee out/diagnostics/tool-versions.txt
 
       # ── 3. Rust ARM64 release (stage 2 is the `rust` job) ────────────────
+      # Checked variant only: an early Rust failure is reported here, before the Android checks.
+      # The optimized variant leaves it to the Gradle build below, which compiles the same code with the same profile.
       - name: cargo ndk build (arm64-v8a, release)
         id: rust_arm64
+        if: ${{ env.VARIANT != 'optimized' }}
         working-directory: rust
         run: |
           ../tools/run-logged.sh cargo-ndk cargo ndk --platform 28 -t arm64-v8a \
@@ -147,24 +164,25 @@ jobs:
       # ── 4. Android checks ────────────────────────────────────────────────
       - name: Unit tests (JVM, Kotlin, UI logic)
         id: unit_tests
+        if: ${{ env.VARIANT != 'optimized' }}
         working-directory: android
         run: ../tools/run-logged.sh unit-tests ./gradlew :app:testDebugUnitTest -PskipRust --console=plain --continue
 
       - name: Compile instrumented tests (not executed, no ARM64 device)
         id: android_test_compile
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.VARIANT != 'optimized' }}
         working-directory: android
         run: ../tools/run-logged.sh android-test-compile ./gradlew :app:compileDebugAndroidTestKotlin -PskipRust --console=plain
 
       - name: Android Lint
         id: lint
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.VARIANT != 'optimized' }}
         working-directory: android
         run: ../tools/run-logged.sh lint ./gradlew :app:lintRelease -PskipRust --console=plain
 
       - name: Manifest permission whitelist
         id: manifest
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.VARIANT != 'optimized' }}
         working-directory: android
         run: ../tools/run-logged.sh manifest-permissions ./gradlew checkManifestPermissions -PskipRust --console=plain
 
@@ -235,11 +253,17 @@ jobs:
           mapfile -t apks < <(find android/app/build/outputs/apk/release -name '*.apk')
           test "${#apks[@]}" -eq 1
           version="$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' android/app/build.gradle.kts)"
+          kind=release; if [ "$VARIANT" = "optimized" ]; then kind=optimized; fi
           suffix=""
           if [ "$SIGNING_MODE" = "test" ]; then suffix="-TEST-SIGNED-no-update"; fi
-          apk="out/release/AudioID-${version}-arm64-v8a-release${suffix}.apk"
+          apk="out/release/AudioID-${version}-arm64-v8a-${kind}${suffix}.apk"
           cp "${apks[0]}" "$apk"
-          python3 tools/verify_apk.py "$apk" --signing signed --report out/release/apk-verification.md
+          # An update installs only if the APK is newer (versionCode = run number) and signed by the same key.
+          checks=(--version-code "$GITHUB_RUN_NUMBER")
+          if [ "$SIGNING_MODE" = "production" ]; then
+            checks+=(--cert-sha256 "$(tr -d '[:space:]' < tools/release-cert.sha256)")
+          fi
+          python3 tools/verify_apk.py "$apk" --signing signed --report out/release/apk-verification.md "${checks[@]}"
 
       - name: Unstripped Rust symbols for ndk-stack
         id: symbols
@@ -271,6 +295,7 @@ jobs:
             echo
             echo "- Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
             echo "- Commit: ${GITHUB_SHA} (${GITHUB_REF_NAME})"
+            echo "- Variant: ${VARIANT} ($([ "$VARIANT" = optimized ] && echo 'tests, lint and clippy skipped' || echo 'all tests and checks'))"
             if [ "$SIGNING_MODE" = "production" ]; then
               echo "- Signing: production key from repository secrets (updates install over the previous build)"
             else
@@ -299,7 +324,7 @@ jobs:
         if: steps.verify.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: AudioID-Android-ARM64-Release
+          name: ${{ env.VARIANT == 'optimized' && 'AudioID-Android-ARM64-Optimized' || 'AudioID-Android-ARM64-Release' }}
           path: out/release/
           if-no-files-found: error
 
