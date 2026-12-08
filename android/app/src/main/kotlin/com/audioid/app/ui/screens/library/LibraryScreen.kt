@@ -241,7 +241,6 @@ fun LibraryScreen(store: AppStore, vm: LibraryViewModel, onOpenCompile: () -> Un
                     onLongClick = { vm.enterSelection(row.id) },
                 ) {
                     if (sel != null || ui.addTargetId != null) CheckCircle(on)
-                    Tile(Ic.Note)
                     Column(Modifier.weight(1f)) {
                         Txt(row.name, size = 16.sp, weight = FontWeight.Medium, maxLines = 1)
                         Row(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

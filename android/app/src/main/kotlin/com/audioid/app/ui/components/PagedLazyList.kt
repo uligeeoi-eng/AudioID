@@ -77,5 +77,5 @@ fun <T : Any> PagedLazyList(
 
 @Composable
 private fun Skeleton(height: Dp) {
-    Box(Modifier.fillMaxWidth().height(height).padding(vertical = 4.dp).clip(RoundedCornerShape(14.dp)).background(Ui.c.sf))
+    Box(Modifier.fillMaxWidth().height(height).padding(vertical = 4.dp).clip(com.audioid.app.ui.theme.AudioShapes.control).background(Ui.c.sf))
 }

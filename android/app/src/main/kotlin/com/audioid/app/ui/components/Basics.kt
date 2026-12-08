@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.audioid.app.ui.theme.Geologica
+import com.audioid.app.ui.theme.AudioShapes
 import com.audioid.app.ui.theme.Ui
 
 /** Chip colour roles. */
@@ -155,13 +156,13 @@ fun AudioCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.()
     )
 }
 
+/** Plain leading icon: no tinted tile behind it, the tone alone marks the special "all songs" row. */
 @Composable
 fun Tile(icon: ImageVector, accent: Boolean = false) {
     val c = Ui.c
-    Box(
-        Modifier.size(42.dp).clip(RoundedCornerShape(13.dp)).background(if (accent) c.acb else c.sf2),
-        contentAlignment = Alignment.Center,
-    ) { Icon(icon, null, tint = if (accent) c.ac else c.t2, modifier = Modifier.size(24.dp)) }
+    Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+        Icon(icon, null, tint = if (accent) c.ac else c.t2, modifier = Modifier.size(24.dp))
+    }
 }
 
 @Composable
@@ -201,7 +202,7 @@ fun IconBtn(
 ) {
     val c = Ui.c
     Box(
-        modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp).clip(RoundedCornerShape(14.dp))
+        modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp).clip(AudioShapes.small)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = if (label != null) 8.dp else 0.dp)
             .semantics(mergeDescendants = true) { contentDescription = desc },
@@ -225,7 +226,7 @@ fun IconBtn(
 @Composable
 fun TextBtn(text: String, modifier: Modifier = Modifier, color: Color = Ui.c.tx, onClick: () -> Unit) {
     Box(
-        modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp).clip(RoundedCornerShape(14.dp))
+        modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp).clip(AudioShapes.small)
             .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center,
     ) { Txt(text, size = 14.sp, color = color, maxLines = 1) }
@@ -236,7 +237,7 @@ fun TextBtn(text: String, modifier: Modifier = Modifier, color: Color = Ui.c.tx,
 fun PillBtn(icon: ImageVector, text: String, on: Boolean, desc: String, onClick: () -> Unit) {
     val c = Ui.c
     Row(
-        Modifier.height(44.dp).clip(CircleShape).background(if (on) c.ac else c.acb)
+        Modifier.height(48.dp).clip(CircleShape).background(if (on) c.ac else c.acb)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(start = 10.dp, end = 14.dp)
             .semantics(mergeDescendants = true) { contentDescription = desc },
@@ -282,7 +283,7 @@ fun AudioButton(
         BtnKind.Danger -> c.erb to c.er
     }
     Box(
-        modifier.height(50.dp).alpha(if (enabled) 1f else .4f).clip(RoundedCornerShape(14.dp)).background(bg)
+        modifier.height(48.dp).alpha(if (enabled) 1f else .4f).clip(AudioShapes.control).background(bg)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 22.dp),
         contentAlignment = Alignment.Center,
     ) { Txt(text, weight = FontWeight.SemiBold, color = fg, maxLines = 1) }
@@ -292,7 +293,7 @@ fun AudioButton(
 fun Banner(text: String, action: String? = null, ok: Boolean = false, onAction: () -> Unit = {}) {
     val c = Ui.c
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (ok) c.okb else c.wnb)
+        Modifier.fillMaxWidth().clip(AudioShapes.control).background(if (ok) c.okb else c.wnb)
             .padding(horizontal = 14.dp, vertical = 12.dp).semantics { contentDescription = text },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -312,7 +313,7 @@ fun Banner(text: String, action: String? = null, ok: Boolean = false, onAction: 
 @Composable
 fun AudioField(value: String, onChange: (String) -> Unit, placeholder: String, modifier: Modifier = Modifier, maxLen: Int = Int.MAX_VALUE) {
     val c = Ui.c
-    val shape = RoundedCornerShape(14.dp)
+    val shape = AudioShapes.control
     BasicTextField(
         value = value,
         onValueChange = { if (it.length <= maxLen) onChange(it) },
@@ -322,7 +323,7 @@ fun AudioField(value: String, onChange: (String) -> Unit, placeholder: String, m
         modifier = modifier.fillMaxWidth(),
         decorationBox = { inner ->
             Box(
-                Modifier.fillMaxWidth().height(46.dp).clip(shape).background(c.sf).border(1.dp, c.ln, shape)
+                Modifier.fillMaxWidth().height(48.dp).clip(shape).background(c.sf).border(1.dp, c.ln, shape)
                     .padding(horizontal = 16.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
@@ -343,7 +344,7 @@ fun AudioSwitch(checked: Boolean, label: String, onChange: (Boolean) -> Unit) {
             .semantics { contentDescription = label },
     ) {
         Box(Modifier.size(46.dp, 28.dp).clip(CircleShape).background(if (checked) c.ac else c.sf2).border(1.dp, c.ln, CircleShape)) {
-            Box(Modifier.offset(x, 3.dp).size(22.dp).shadow(2.dp, CircleShape).background(Color.White, CircleShape))
+            Box(Modifier.offset(x, 3.dp).size(22.dp).shadow(2.dp, CircleShape).background(Color(0xFFFFFBF5), CircleShape))
         }
     }
 }
@@ -358,7 +359,7 @@ fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, mod
         options.forEachIndexed { i, o ->
             val on = i == selected
             Box(
-                Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(9.dp))
+                Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(9.dp))
                     .then(if (on) Modifier.background(c.sf) else Modifier)
                     .selectable(selected = on, role = Role.RadioButton) { onSelect(i) },
                 contentAlignment = Alignment.Center,

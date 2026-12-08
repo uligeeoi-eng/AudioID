@@ -84,7 +84,7 @@
     <string name="compile_counts">Готово %1$d · У черзі %2$d · Помилок %3$d</string>
     <string name="compile_current">Поточна пісня</string>
     <string name="compile_done_sub">Скомпільовано · %1$s</string>
-    <string name="compile_empty">Порожньо</string>
+    <string name="compile_empty">Черга порожня</string>
     <string name="compile_of">%1$d із %2$d</string>
     <string name="compile_overall">Загальний прогрес</string>
     <string name="compile_pause">Пауза</string>

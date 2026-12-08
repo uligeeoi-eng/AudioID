@@ -32,7 +32,7 @@ private fun palette(dark: Boolean): AudioColors =
         AudioColors(
             bg = Color(0xFFEDEEEC), sf = Color(0xFFFAFAF8), sf2 = Color(0xFFE0E1DD),
             ln = Color(0xFF1B1714).copy(alpha = .13f), tx = Color(0xFF1B1714), t2 = Color(0xFF5E564F),
-            ac = ac, on = Color(0xFFFFFFFF), ok = ok, wn = ac, er = er,
+            ac = ac, on = Color(0xFFFFFBF5), ok = ok, wn = ac, er = er,
             acb = ac.copy(alpha = .11f), acb2 = ac.copy(alpha = .05f),
             okb = ok.copy(alpha = .11f), wnb = ac.copy(alpha = .08f),
             erb = er.copy(alpha = .09f), dark = false,
