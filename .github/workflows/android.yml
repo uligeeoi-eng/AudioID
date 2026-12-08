@@ -188,7 +188,9 @@ jobs:
             echo "::add-mask::$pass"
             keytool -genkeypair -keystore "$RUNNER_TEMP/release.keystore" -storepass "$pass" -keypass "$pass" \
               -alias test -keyalg RSA -keysize 3072 -validity 365 -dname "CN=AudioID CI TEST ONLY, O=Not a production key"
-            KEYSTORE_PASSWORD="$pass"; KEY_ALIAS=test; KEY_PASSWORD="$pass"
+            # Passwords go to a 600 file, never to GITHUB_ENV (env values can end up in the public log).
+            umask 077
+            printf 'AUDIOID_KEYSTORE_PASSWORD=%s\nAUDIOID_KEY_ALIAS=test\nAUDIOID_KEY_PASSWORD=%s\n' "$pass" "$pass" > "$RUNNER_TEMP/test-signing.env"
             echo "::warning title=Test signing::No AUDIOID_* signing secrets. The APK is signed with a throw-away key and cannot update earlier builds."
           else
             mode=production
@@ -203,15 +205,19 @@ jobs:
           {
             echo "SIGNING_MODE=$mode"
             echo "AUDIOID_KEYSTORE_FILE=$RUNNER_TEMP/release.keystore"
-            echo "AUDIOID_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
-            echo "AUDIOID_KEY_ALIAS=$KEY_ALIAS"
-            echo "AUDIOID_KEY_PASSWORD=$KEY_PASSWORD"
           } >> "$GITHUB_ENV"
 
       - name: gradlew clean + :app:assembleRelease
         id: assemble
         working-directory: android
+        env:
+          AUDIOID_KEYSTORE_PASSWORD: ${{ secrets.AUDIOID_KEYSTORE_PASSWORD }}
+          AUDIOID_KEY_ALIAS: ${{ secrets.AUDIOID_KEY_ALIAS }}
+          AUDIOID_KEY_PASSWORD: ${{ secrets.AUDIOID_KEY_PASSWORD }}
         run: |
+          if [ "$SIGNING_MODE" = "test" ]; then
+            set -a; . "$RUNNER_TEMP/test-signing.env"; set +a
+          fi
           ../tools/run-logged.sh gradle-clean ./gradlew clean --console=plain
           ../tools/run-logged.sh assemble-release ./gradlew :app:assembleRelease --console=plain
           test -s app/src/main/jniLibs/arm64-v8a/libaudioid_jni.so
