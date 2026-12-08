@@ -169,9 +169,11 @@ jobs:
         run: ../tools/run-logged.sh manifest-permissions ./gradlew checkManifestPermissions -PskipRust --console=plain
 
       # ── 5. Full release build ────────────────────────────────────────────
-      # Android installs an update only if the new APK has the same signing key as the installed one.
-      # A throw-away key per run would make every build impossible to install over the previous one,
-      # so the build stops here instead of producing such an APK.
+      # Two modes, one APK either way:
+      #  - production: the four AUDIOID_* secrets are set. Same key in every build, so an update installs
+      #    over the previous version.
+      #  - test: no secrets yet. A throw-away key is generated for this run only. The APK installs, but
+      #    the next build has a different key, so it cannot update this one (uninstall first).
       - name: Prepare release signing key
         id: signing_key
         env:
@@ -180,22 +182,35 @@ jobs:
           KEY_ALIAS: ${{ secrets.AUDIOID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.AUDIOID_KEY_PASSWORD }}
         run: |
-          for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
-            if [ -z "${!name}" ]; then
-              echo "::error title=Release signing key missing::Repository secret for ${name} is not set (AUDIOID_${name}). Add the four AUDIOID_* signing secrets, then run the workflow again."
-              exit 1
-            fi
-          done
-          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          if [ -z "$KEYSTORE_BASE64$KEYSTORE_PASSWORD$KEY_ALIAS$KEY_PASSWORD" ]; then
+            mode=test
+            pass="$(openssl rand -hex 16)"
+            echo "::add-mask::$pass"
+            keytool -genkeypair -keystore "$RUNNER_TEMP/release.keystore" -storepass "$pass" -keypass "$pass" \
+              -alias test -keyalg RSA -keysize 3072 -validity 365 -dname "CN=AudioID CI TEST ONLY, O=Not a production key"
+            KEYSTORE_PASSWORD="$pass"; KEY_ALIAS=test; KEY_PASSWORD="$pass"
+            echo "::warning title=Test signing::No AUDIOID_* signing secrets. The APK is signed with a throw-away key and cannot update earlier builds."
+          else
+            mode=production
+            for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+              if [ -z "${!name}" ]; then
+                echo "::error title=Signing secret missing::AUDIOID_${name} is not set, but the other signing secrets are. Set all four AUDIOID_* secrets or none."
+                exit 1
+              fi
+            done
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          fi
+          {
+            echo "SIGNING_MODE=$mode"
+            echo "AUDIOID_KEYSTORE_FILE=$RUNNER_TEMP/release.keystore"
+            echo "AUDIOID_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+            echo "AUDIOID_KEY_ALIAS=$KEY_ALIAS"
+            echo "AUDIOID_KEY_PASSWORD=$KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
 
       - name: gradlew clean + :app:assembleRelease
         id: assemble
         working-directory: android
-        env:
-          AUDIOID_KEYSTORE_FILE: ${{ format('{0}/release.keystore', runner.temp) }}
-          AUDIOID_KEYSTORE_PASSWORD: ${{ secrets.AUDIOID_KEYSTORE_PASSWORD }}
-          AUDIOID_KEY_ALIAS: ${{ secrets.AUDIOID_KEY_ALIAS }}
-          AUDIOID_KEY_PASSWORD: ${{ secrets.AUDIOID_KEY_PASSWORD }}
         run: |
           ../tools/run-logged.sh gradle-clean ./gradlew clean --console=plain
           ../tools/run-logged.sh assemble-release ./gradlew :app:assembleRelease --console=plain
@@ -214,7 +229,9 @@ jobs:
           mapfile -t apks < <(find android/app/build/outputs/apk/release -name '*.apk')
           test "${#apks[@]}" -eq 1
           version="$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' android/app/build.gradle.kts)"
-          apk="out/release/AudioID-${version}-arm64-v8a-release.apk"
+          suffix=""
+          if [ "$SIGNING_MODE" = "test" ]; then suffix="-TEST-SIGNED-no-update"; fi
+          apk="out/release/AudioID-${version}-arm64-v8a-release${suffix}.apk"
           cp "${apks[0]}" "$apk"
           python3 tools/verify_apk.py "$apk" --signing signed --report out/release/apk-verification.md
 
@@ -248,7 +265,11 @@ jobs:
             echo
             echo "- Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
             echo "- Commit: ${GITHUB_SHA} (${GITHUB_REF_NAME})"
-            echo "- Signing: release key from repository secrets (same key in every build, so updates install over the previous one)"
+            if [ "$SIGNING_MODE" = "production" ]; then
+              echo "- Signing: production key from repository secrets (updates install over the previous build)"
+            else
+              echo "- Signing: **TEST key, generated for this run**. Not for updates: uninstall the app before installing."
+            fi
             echo "- versionCode: ${GITHUB_RUN_NUMBER} (run number, increases with every build)"
             echo
             echo '```'; cat out/diagnostics/tool-versions.txt 2>/dev/null; echo '```'
