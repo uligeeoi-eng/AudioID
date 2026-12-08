@@ -120,8 +120,12 @@ def main():
             _, symbols = run(llvm / "llvm-nm", "-D", "--defined-only", so)
             check("libaudioid_jni.so exports JNI_OnLoad", re.search(r"\sT JNI_OnLoad$", symbols, re.M))
             blob = so.read_bytes()
-            absent = [s for pair in NATIVE_METHODS.items() for s in pair if s.encode() not in blob]
-            absent += [s for s in HOST_METHODS if s.encode() not in blob]
+            # `JNI_OnLoad` composes the nInit signature at run time from the class name, so only its parts are
+            # in the binary. The full signature is checked on the Kotlin side (DEX) below.
+            wanted = [*NATIVE_METHODS, *HOST_METHODS, *HOST_METHODS.values()]
+            wanted += [sig for name, sig in NATIVE_METHODS.items() if name != "nInit"]
+            wanted += [f"{PKG}/NativeCore", "/HostCallbacks", "(Ljava/lang/String;L"]
+            absent = [s for s in wanted if s.encode() not in blob]
             check("Rust library carries the JNI names and signatures", not absent, ", ".join(absent))
 
         classes, dexdump_ok = {}, True
