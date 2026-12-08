@@ -93,7 +93,7 @@
 | D-21 | Приймаємо лише MP3 (розширення/MIME + перевірка сигнатури) | Вимога |
 | D-22 | Текст сповіщення про розпізнавання = **рівно `display_name`** (заголовок, без тексту) | Вимога |
 | D-23 | Ліцензії залежностей: дозволені MIT/Apache-2.0/BSD/MPL-2.0 (Symphonia — MPL-2.0). **Заборонені** GPL/LGPL/AGPL | Чистота розповсюдження |
-| D-24 | ABI: `arm64-v8a`, `armeabi-v7a`, `x86_64`. NDK **r28+** (16 KB вирівнювання за замовчуванням) | Android 15+ пристрої з 16 KB сторінками |
+| D-24 | ABI: лише `arm64-v8a` (I-19). NDK **r28+** (16 KB вирівнювання за замовчуванням) | Android 15+ пристрої з 16 KB сторінками |
 | D-25 | Жодного `INTERNET`, аналітики, телеметрії | Приватність, офлайн |
 | D-26 | Мова UI: українська (i18n-ready: усі рядки в `res/values/strings.xml`; множини — власна функція `plural` за правилами uk, 01 §8) | Вимога користувача |
 | D-27 | Без `tokio`/async-рантайму в Rust: `std::thread` + `crossbeam-channel` | Простота, передбачуваність |
@@ -625,7 +625,7 @@ audioid/
 │  └─ app/src/{main,debug,test,androidTest}   # main: пакети api/ shell/ ui/ … (03 §2, 01 §1); debug: FakeCoreApi + сценарії
 └─ tools/  build-rust.sh  check-elf-alignment.sh  gen-synth-corpus.py
 ```
-- **Збірка Rust:** `cargo ndk --platform 28 -t arm64-v8a -t armeabi-v7a -t x86_64 -o android/app/src/main/jniLibs build --release -p audioid-jni`; Gradle-таск `buildRust` викликає це перед `merge*JniLibFolders`.
+- **Збірка Rust:** `cargo ndk --platform 28 -t arm64-v8a -o android/app/src/main/jniLibs build --release -p audioid-jni`; Gradle-таск `buildRust` викликає це перед `merge*JniLibFolders`.
 - **Версії:** зафіксувати (Gradle wrapper, `libs.versions.toml`, `rust-toolchain.toml`, NDK r28+ або новіший) на старті проєкту; оновлення — окремими PR.
 - **CI:** `cargo test` (десктоп), `cargo clippy -D warnings` (з `clippy.toml`: `disallowed-types` для `std::net::*`), `cargo deny check` (ліцензії D-23 + бан мережевих крейтів D-33), JVM unit-тести, збірка APK, `checkManifestPermissions`, перевірка 16 KB вирівнювання `.so`, архівація unstripped `.so` для `ndk-stack`, Compose UI-тести проти `FakeCoreApi`.
 

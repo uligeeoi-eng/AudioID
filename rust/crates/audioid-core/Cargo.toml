@@ -16,9 +16,9 @@ bytemuck = "1"
 xxhash-rust = { version = "0.8", default-features = false, features = ["xxh3"] }
 crc32fast = { version = "1", default-features = false, features = ["std"] }
 log = { version = "0.4", features = ["std"] }          # set_boxed_logger (logging.rs) needs `std`
-rusqlite = { version = "0.31", features = ["bundled"] }      # bundled is mandatory: VACUUM INTO needs SQLite >= 3.27 (02 §1)
+rusqlite = { version = "0.41", features = ["bundled"] }      # bundled is mandatory: VACUUM INTO needs SQLite >= 3.27 (02 §1)
 serde = { version = "1", default-features = false, features = ["std", "derive"] }
-zip = { version = "0.6", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 unicode-normalization = "0.1"
 libc = { version = "0.2", default-features = false }        # statvfs for free-space checks
 

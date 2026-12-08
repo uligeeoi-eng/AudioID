@@ -8,11 +8,22 @@
 | `audioid-rust-core.zip` — Rust-ядро (02) | `rust/` |
 | специфікації `00_COMMON.md`, `01…`, `02…`, `03…` | `docs/plan/` |
 
-> **Стан на 2026-12-07.**
-> **Rust:** скомпільовано й протестовано (Rust 1.85.1 на x86_64; JNI-крейт ще й `cargo check` для `aarch64-linux-android`) —
-> усі тести проходять (ядро 205, JNI 3, CLI 6), `clippy -D warnings` і `cargo fmt --check` чисті.
-> **Kotlin:** **жодного разу не компілювався** (у середовищі злиття немає Android SDK / Maven). APK не збирався, на пристрої нічого не запускалось.
-> Очікуйте помилки компіляції в Kotlin (B-001) і проблеми першого запуску на пристрої. Перелік: `docs/BACKLOG.md`.
+> **Стан на 2026-12-08.** Проєкт збирається в GitHub Actions: Rust-перевірки, unit-тести й Lint проходять,
+> release APK (лише `arm64-v8a`) зібрано й перевірено. **На пристрої застосунок ще не запускався.** Перелік відкритого: `docs/BACKLOG.md`.
+
+## Збірка в GitHub Actions
+
+Workflow `.github/workflows/android.yml` запускається на кожен push, pull request і вручну. Artifacts на сторінці запуску:
+
+| Artifact | Що всередині |
+|---|---|
+| `AudioID-Android-ARM64-Release` | release APK, звіт, SHA-256. **Без release-ключа APK не підписаний і не встановиться** |
+| `AudioID-Android-ARM64-TestSigned` | той самий застосунок, підписаний одноразовим тестовим ключем — для спроби на телефоні |
+| `AudioID-Android-ARM64-Diagnostics` | unstripped `.so`, R8 mapping, логи, звіти тестів і Lint |
+
+Тестовий ключ щоразу новий: перед встановленням наступної збірки попередню треба видалити (дані застосунку зникнуть).
+Для справжнього підпису додайте в Settings → Secrets and variables → Actions: `AUDIOID_KEYSTORE_BASE64`
+(файл ключа в base64), `AUDIOID_KEYSTORE_PASSWORD`, `AUDIOID_KEY_ALIAS`, `AUDIOID_KEY_PASSWORD`.
 
 ## Структура
 
@@ -70,7 +81,9 @@ audioid/
 
 Решта коду обох частин не змінювалась.
 
-## Перевірки
+## Перевірки на момент злиття (2026-12-07, до CI)
+
+Пункти про компіляцію Kotlin, `cargo ndk`, 16 KB, R8, APK і `cargo deny` з того часу закриті в CI; решта актуальна.
 
 | Що | Результат |
 |----|-----------|
@@ -101,24 +114,15 @@ audioid/
 - вигляд UI на пристрої (клавіатура, вирізи, великі шрифти) — виправлення з п. 9 зроблено за кодом;
 - `cargo deny`.
 
-## Перша збірка
+## Локальна збірка
 
-Потрібно: Rust 1.85 (закріплено `rust-toolchain.toml`), `cargo-ndk`, Android NDK (бажано r28+: 16 KB-вирівнювання за замовчуванням),
-Android SDK 36, JDK 17, Gradle 8.14.2 (`gradle-wrapper.jar` в архіві немає — B-002).
+Потрібно: Rust (версія в `rust/rust-toolchain.toml`), `cargo-ndk` 4.1.2, Android SDK 36, NDK 28.2.13676358, JDK 17.
 
 ```bash
-# 1) Rust окремо (на комп'ютері; без NDK)
-cd rust
-cargo test --workspace
-
-# 2) Android: спершу JVM-тести без NDK, потім повна збірка (Gradle сам викличе cargo-ndk)
+cd rust && cargo test --workspace
 cd ../android
-gradle wrapper --gradle-version 8.14.2
 ./gradlew :app:testDebugUnitTest -PskipRust
-./gradlew :app:assembleDebug
-./gradlew checkManifestPermissions checkElfAlignment
+./gradlew :app:assembleRelease        # buildRust викликається автоматично
 ```
 
-Перше, що дивитися на пристрої, — logcat з тегом `AudioID`: `UnsatisfiedLinkError` або результат `nInit` ≠ 0.
-Debug-збірка містить `DebugActivity` з фейковим ядром
-(`adb shell am start -n com.audioid.app/com.audioid.app.debug.DebugActivity --es mock default`) — UI можна дивитися без Rust.
+На пристрої спершу дивіться logcat з тегом `AudioID`: `UnsatisfiedLinkError` або результат `nInit` ≠ 0.

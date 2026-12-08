@@ -6,7 +6,7 @@ import com.audioid.app.shell.EventHub
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
@@ -15,6 +15,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+// The pump runs in `backgroundScope`, which `advanceUntilIdle()` does not drive: use runCurrent/advanceTimeBy.
 @OptIn(ExperimentalCoroutinesApi::class)
 class EventHubTest {
     private fun raw(name: String, seq: Long, extra: Int = 0) =
@@ -24,17 +25,17 @@ class EventHubTest {
     @Test fun latestWinsEventsAreMerged() = runTest {
         val hub = EventHub(backgroundScope, { true }, NoopLog)
         for (i in 1..3) hub.dispatch(raw("queue.progress", 0, i))
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(3, hub.latest("queue.progress").value!!.data.getInt("n"))
     }
 
     @Test fun listenLevelIsDroppedWhileUiIsInvisible() = runTest {
         var visible = false
         val hub = EventHub(backgroundScope, { visible }, NoopLog)
-        hub.dispatch(raw("listen.level", 0, 1)); advanceUntilIdle()
+        hub.dispatch(raw("listen.level", 0, 1)); runCurrent()
         assertNull(hub.latest("listen.level").value)
         visible = true
-        hub.dispatch(raw("listen.level", 0, 2)); advanceUntilIdle()
+        hub.dispatch(raw("listen.level", 0, 2)); runCurrent()
         assertEquals(2, hub.latest("listen.level").value!!.data.getInt("n"))
     }
 
@@ -44,7 +45,7 @@ class EventHubTest {
         backgroundScope.launch { hub.events.collect { delay(10); got += it.seq } }
         runCurrent()
         for (i in 1L..1000L) hub.dispatch(raw("library.changed", i))
-        advanceUntilIdle()
+        advanceTimeBy(1000 * 10L + 1); runCurrent()
         assertEquals((1L..1000L).toList(), got)
     }
 
@@ -54,7 +55,7 @@ class EventHubTest {
         hub.addConsumer { throw IllegalStateException("bad consumer") }
         hub.addConsumer { seen += it.name }
         hub.dispatch(raw("listen.match", 5)); hub.dispatch(raw("queue.finished", 6))
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(listOf("listen.match", "queue.finished"), seen)
     }
 
@@ -63,7 +64,7 @@ class EventHubTest {
         val seen = mutableListOf<CoreEvent>()
         hub.addConsumer { seen += it }
         hub.dispatch("{not json"); hub.dispatch("""{"v":1,"seq":1}""")
-        advanceUntilIdle()
+        runCurrent()
         assertTrue(seen.isEmpty())
     }
 
@@ -76,7 +77,7 @@ class EventHubTest {
         runCurrent()
         hub.emitLocal("perm.changed", JSONObject().put("record_audio", true))
         hub.emitLocal("import.progress", JSONObject().put("phase", "adding"))
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(listOf("perm.changed"), ui.map { it.name })      // import.progress is latest-wins (StateFlow)
         assertEquals(0L, ui.single().seq)
         assertTrue(internalSeen.isEmpty())

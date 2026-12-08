@@ -36,6 +36,8 @@ pub struct IndexManager {
     ctx: Arc<Ctx>,
     current: Mutex<Option<Arc<LoadedIndex>>>,
     building: AtomicBool,
+    /// Held for the whole of a load or build; `building` mirrors it for `status()`.
+    gate: Mutex<()>,
 }
 
 struct BuildingGuard<'a>(&'a AtomicBool);
@@ -52,6 +54,7 @@ impl IndexManager {
             ctx,
             current: Mutex::new(None),
             building: AtomicBool::new(false),
+            gate: Mutex::new(()),
         }
     }
 
@@ -101,14 +104,18 @@ impl IndexManager {
     }
 
     /// Returns an index for the current `library_rev`: the loaded one, the file on disk, or a
-    /// fresh build. `force` skips both caches. `E_BUSY` while another build runs.
+    /// fresh build. `force` skips both caches and answers `E_BUSY` while another build runs;
+    /// every other caller waits for that build, so that the warm-up after compile / import /
+    /// restore never makes `listen.start` fail (02 §7.4).
     pub fn ensure(&self, force: bool) -> Result<Arc<LoadedIndex>> {
-        if self.building.swap(true, Ordering::SeqCst) {
-            return Err(ApiError::new(
-                ErrorCode::Busy,
-                "an index build is already running",
-            ));
-        }
+        let _gate = if force {
+            self.gate.try_lock().ok_or_else(|| {
+                ApiError::new(ErrorCode::Busy, "an index build is already running")
+            })?
+        } else {
+            self.gate.lock()
+        };
+        self.building.store(true, Ordering::SeqCst);
         let _guard = BuildingGuard(&self.building);
 
         for attempt in 0..3 {
@@ -270,4 +277,33 @@ fn peek_file(path: &std::path::Path) -> Option<(u32, u64, u64, Option<i64>)> {
         .and_then(|m| m.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_millis() as i64);
     Some((tracks, u64::from_le_bytes(e), meta.len(), built))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use crate::engine::test_support::{TestEngine, TestFile};
+    use crate::error::ErrorCode;
+
+    #[test]
+    fn a_running_build_is_waited_for_but_a_forced_rebuild_is_refused() {
+        let e = TestEngine::new();
+        let ids = e.import_files(&[("a.mp3", TestFile::Music(1))]);
+        e.call("queue.add", json!({"selection": {"ids": ids}}))
+            .unwrap();
+        e.call("queue.start", json!({})).unwrap();
+        e.wait_queue_idle();
+
+        let index = &e.engine.index;
+        let held = index.gate.lock(); // stands for a build running on another thread
+        assert_eq!(index.ensure(true).err().unwrap().code, ErrorCode::Busy);
+        std::thread::scope(|s| {
+            let waiter = s.spawn(|| index.ensure(false).map(|i| i.tracks));
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            assert!(!waiter.is_finished());
+            drop(held);
+            assert_eq!(waiter.join().unwrap().unwrap(), 1);
+        });
+    }
 }

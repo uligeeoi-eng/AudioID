@@ -10,6 +10,7 @@ plugins {
 android {
     namespace = "com.audioid.app"
     compileSdk = 36
+    ndkVersion = "28.2.13676358"            // r28c: 16 KB page alignment by default (D-24)
 
     defaultConfig {
         applicationId = "com.audioid.app"      // project name changes in one line (00 header)
@@ -18,7 +19,7 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+        ndk { abiFilters += "arm64-v8a" }     // single-ABI APK (I-19)
     }
 
     buildFeatures {
@@ -26,8 +27,23 @@ android {
         buildConfig = true
     }
 
+    // Release signing comes from the environment only. Without it the release APK stays unsigned;
+    // the debug key is never used as a substitute.
+    val releaseKeystore = providers.environmentVariable("AUDIOID_KEYSTORE_FILE").orNull?.takeIf { it.isNotBlank() }
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = providers.environmentVariable("AUDIOID_KEYSTORE_PASSWORD").orNull
+                keyAlias = providers.environmentVariable("AUDIOID_KEY_ALIAS").orNull
+                keyPassword = providers.environmentVariable("AUDIOID_KEY_PASSWORD").orNull
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -90,14 +106,22 @@ dependencies {
 
 // ───────────────────────── Rust build (00 §13, 03 §1) ─────────────────────────
 val buildRust by tasks.registering(Exec::class) {
-    description = "cargo ndk build of libaudioid_jni.so for all ABIs"
+    description = "cargo ndk build of libaudioid_jni.so (arm64-v8a)"
     workingDir = rootProject.projectDir.resolve("../rust")
     commandLine(
         "cargo", "ndk", "--platform", "28",
-        "-t", "arm64-v8a", "-t", "armeabi-v7a", "-t", "x86_64",
+        "-t", "arm64-v8a",
         "-o", file("src/main/jniLibs").absolutePath,
         "build", "--release", "-p", "audioid-jni",
     )
+    // The release profile strips (rust/Cargo.toml). Here the symbols are kept, so that
+    // rust/target/aarch64-linux-android/release/libaudioid_jni.so is the very binary that ships (for ndk-stack);
+    // AGP strips the copy that goes into the APK, and tools/verify_apk.py checks that it did (I-22).
+    environment("CARGO_PROFILE_RELEASE_STRIP", "none")
+    environment("CARGO_PROFILE_RELEASE_DEBUG", "line-tables-only")
+    // cargo-ndk must use the same NDK as AGP (`ndkVersion`), not whatever the machine defaults to.
+    val ndkDirectory = androidComponents.sdkComponents.ndkDirectory
+    doFirst { environment("ANDROID_NDK_HOME", ndkDirectory.get().asFile.absolutePath) }
     // `-PskipRust` lets JVM-only CI jobs / UI developers build without NDK.
     onlyIf { !project.hasProperty("skipRust") }
 }

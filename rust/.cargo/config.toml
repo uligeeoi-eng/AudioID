@@ -1,3 +1,0 @@
-# D-35: no runtime CPU dispatch of our own. armv7 gets NEON statically.
-[target.armv7-linux-androideabi]
-rustflags = ["-C", "target-feature=+neon"]

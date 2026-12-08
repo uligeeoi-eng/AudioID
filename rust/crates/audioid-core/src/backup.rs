@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use zip::write::FileOptions;
+use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::db::{bump_library_rev, library_rev, meta_set, DB_SCHEMA_VERSION};
@@ -58,8 +58,8 @@ fn entry_ok(name: &str) -> bool {
             })
 }
 
-fn deflate1() -> FileOptions {
-    FileOptions::default()
+fn deflate1() -> SimpleFileOptions {
+    SimpleFileOptions::default()
         .compression_method(CompressionMethod::Deflated)
         .compression_level(Some(1))
 }
@@ -144,7 +144,7 @@ fn extract(engine: &Engine, input: File, stamp: i64) -> Result<Restored> {
     let ctx = &engine.ctx;
     let mut ar =
         ZipArchive::new(input).map_err(|e| corrupt(format!("not a backup archive: {e}")))?;
-    if ar.len() > MAX_ENTRIES || ar.file_names().any(|n| !entry_ok(n)) {
+    if ar.len() > MAX_ENTRIES || ar.file_names().any(|n| !n.is_ok_and(|n| entry_ok(&n))) {
         return Err(corrupt("unexpected archive content"));
     }
     let manifest: Manifest = {
@@ -190,7 +190,10 @@ fn extract(engine: &Engine, input: File, stamp: i64) -> Result<Restored> {
     let result = (|| -> Result<Restored> {
         for i in 0..ar.len() {
             let mut entry = ar.by_index(i).map_err(|e| corrupt(e.to_string()))?;
-            let name = entry.name().to_string();
+            let name = entry
+                .name()
+                .map_err(|e| corrupt(e.to_string()))?
+                .into_owned();
             let (dest, limit) = match name.as_str() {
                 "manifest.json" => continue,
                 "db.sqlite" => (dir.join("db.sqlite"), MAX_DB_BYTES),
@@ -443,7 +446,7 @@ mod tests {
             b.call("collection.list", json!({})).unwrap()["collections"][0]["name"],
             "Улюблені"
         );
-        b.call("index.rebuild", json!({})).unwrap();
+        b.rebuild_index();
         assert_eq!(
             b.call("library.stats", json!({})).unwrap()["index"]["tracks"],
             2

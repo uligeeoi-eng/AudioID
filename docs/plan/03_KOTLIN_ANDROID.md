@@ -22,11 +22,11 @@
 | Залежності (повний список) | shell: `androidx.core:core-ktx`, `androidx.activity:activity-ktx`, `androidx.lifecycle:lifecycle-runtime-ktx`, `kotlinx-coroutines-android`; UI (01 §1): `androidx.compose:compose-bom` → `ui`, `foundation`, `material3`, `material-icons-core`; `androidx.activity:activity-compose`, `androidx.lifecycle:lifecycle-runtime-compose`, `lifecycle-viewmodel-compose`; debug: `ui-tooling`, `ui-test-manifest`; тестові: `junit`, `kotlinx-coroutines-test`, `androidx.test:*`, `androidx.compose.ui:ui-test-junit4` |
 | Compose | плагін `org.jetbrains.kotlin.plugin.compose` (версія = версії Kotlin), `buildFeatures.compose = true`; Compose BOM фіксується в `libs.versions.toml`; release — R8 + Baseline Profile (Stage 6) |
 | Не використовувати | WebView і `androidx.webkit`, Room, Retrofit/OkHttp, DI-фреймворки (достатньо `AppGraph`-сінглтона), `kotlinx.serialization` (JSON — вбудований `org.json`), `navigation-compose`, Paging 3, `material-icons-extended`, бібліотеки завантаження зображень |
-| ABI | `abiFilters = arm64-v8a, armeabi-v7a, x86_64` |
+| ABI | `abiFilters = arm64-v8a` (I-19) |
 | Пакування | `packaging.jniLibs.useLegacyPackaging = false` |
 | R8 (release) | `isMinifyEnabled = true`; keep: `-keep class com.audioid.app.nativebridge.** { *; }` та члени, що реалізують `HostCallbacks` |
 
-**Gradle-таски:** `buildRust` (Exec: `cargo ndk --platform 28 -t arm64-v8a -t armeabi-v7a -t x86_64 -o app/src/main/jniLibs build --release -p audioid-jni`), `checkElfAlignment` (скрипт `tools/check-elf-alignment.sh`, обов'язково в CI: усі `.so` вирівняні під 16 KB). `preBuild` залежить від `buildRust`. NDK r28+. Спільні JSON-фікстури контрактів підключені до тестів: `sourceSets.test.resources.srcDir("../../docs/contract-fixtures")` (00 §14, L2). `FakeCoreApi` і його сценарії лежать у `src/debug` (01 §11) — у release їх немає.
+**Gradle-таски:** `buildRust` (Exec: `cargo ndk --platform 28 -t arm64-v8a -o app/src/main/jniLibs build --release -p audioid-jni`), `checkElfAlignment` (скрипт `tools/check-elf-alignment.sh`, обов'язково в CI: усі `.so` вирівняні під 16 KB). `preBuild` залежить від `buildRust`. NDK r28+. Спільні JSON-фікстури контрактів підключені до тестів: `sourceSets.test.resources.srcDir("../../docs/contract-fixtures")` (00 §14, L2). `FakeCoreApi` і його сценарії лежать у `src/debug` (01 §11) — у release їх немає.
 **Перевірки ланцюга постачання (D-33):** Gradle-таск `checkManifestPermissions` падає, якщо **merged** manifest містить дозвіл поза білим списком §3 (залежності можуть непомітно додати, наприклад, `INTERNET`). `shrinkResources = true` у release. Нативні символи: AGP стрипає `.so` у APK, а CI окремо зберігає unstripped-копію з `rust/target/**/release/` (для `ndk-stack`).
 
 ---

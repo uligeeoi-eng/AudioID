@@ -99,7 +99,7 @@ pub fn synth_track(seed: u64, seconds: f32, rate: u32) -> Vec<f32> {
             add_note(&mut out, rate_f, pos, note_len, hz, 0.25);
         }
         // Bass + pad change every 4 beats.
-        if i % 8 == 0 {
+        if i.is_multiple_of(8) {
             let bass = midi_hz(root - 12.0 + SCALE[rng.below(5) as usize]);
             add_note(&mut out, rate_f, pos, beat * 4, bass, 0.3);
             for _ in 0..3 {
@@ -108,7 +108,7 @@ pub fn synth_track(seed: u64, seconds: f32, rate: u32) -> Vec<f32> {
             }
         }
         // Kick on every beat, hi-hat on off-beats.
-        if i % 2 == 0 {
+        if i.is_multiple_of(2) {
             let len = (rate_f * 0.12) as usize;
             for k in 0..len.min(n.saturating_sub(pos)) {
                 let t = k as f64 / rate_f;

@@ -540,6 +540,16 @@ pub(crate) mod test_support {
             std::thread::sleep(Duration::from_millis(30));
         }
 
+        /// `index.rebuild`, waiting out the warm-up build that pack import / restore start in the
+        /// background (the command answers `E_BUSY` while that one runs).
+        pub fn rebuild_index(&self) {
+            self.wait_until(|| match self.call("index.rebuild", json!({})) {
+                Ok(_) => true,
+                Err(e) if e.code == crate::error::ErrorCode::Busy => false,
+                Err(e) => panic!("index.rebuild: {e:?}"),
+            });
+        }
+
         /// Writes the files, imports them and returns the track ids in the given order.
         pub fn import_files(&self, files: &[(&str, TestFile)]) -> Vec<i64> {
             let src = self.dir.path().join("src");
