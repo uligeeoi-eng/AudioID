@@ -7,7 +7,7 @@ import com.audioid.app.shell.Protocol
 import com.audioid.app.system.WarningCenter
 import java.util.concurrent.atomic.AtomicInteger
 
-/** Shows one recognition notification. The Android implementation builds the title-only notification. */
+/** Shows one recognition notification. The Android implementation builds it with the file name as its text. */
 fun interface RecognitionPoster {
     fun show(id: Int, title: String)
 }
@@ -19,7 +19,7 @@ class RecognitionRing(private val size: Int = 10, private val base: Int = Channe
 }
 
 /**
- * `listen.match` with `notify=true` → notification whose title is EXACTLY `name` (D-22).
+ * `listen.match` with `notify=true` → notification whose body text is EXACTLY `name` (D-22).
  * Works without UI. If notifications are disabled: show nothing and raise W_NOTIF_DENIED once.
  */
 class RecognitionNotifier(

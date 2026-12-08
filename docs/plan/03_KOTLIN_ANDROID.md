@@ -250,8 +250,9 @@ handle(d): MIC_OFF → source.stop()+release(), capturing=false
 ```kotlin
 NotificationCompat.Builder(ctx, "recognition")
   .setSmallIcon(R.drawable.ic_stat_audioid)
-  .setContentTitle(name)            // РІВНО display_name, напр. "Track_01.mp3"
-  // жодного contentText/subText/bigText/ticker
+  .setContentTitle(getString(R.string.app_name))   // "AudioID"
+  .setContentText(name)             // РІВНО display_name, напр. "Track_01.mp3"
+  // жодного subText/bigText/ticker
   .setShowWhen(false)
   .setAutoCancel(true)
   .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -319,7 +320,7 @@ NotificationCompat.Builder(ctx, "recognition")
 - `ApiCaps`: значення для SDK 28/29/30/31/33/34/35/36.
 - `EventHub`: latest-wins зливаються в `StateFlow`; `listen.level` відкидається, коли UI невидимий; reliable-події доходять усі й по порядку навіть при повільному підписнику; внутрішні споживачі працюють без підписників.
 - `ArchitectureTest`: `ui` не імпортує `nativebridge/service/saf/audio/notify/system/shell`; `shell` не імпортує `ui` і `androidx.compose`.
-- `RecognitionNotifier`: `title == name`, відсутні `text/subText`, кільце з 10 id.
+- `RecognitionNotifier`: `title == app_name`, `text == name`, відсутні `subText/bigText`, кільце з 10 id.
 - `MicController` з `FakePcmSource` + `FakeCore`: директиви `MIC_OFF/ON/STOP`, паузa не читає джерело, тик під час паузи, відновлення після `ERROR_DEAD_OBJECT`, fatal після 3 спроб.
 - Фільтр файлів (розширення/MIME), побудова пакетів імпорту по 100.
 - Санітизація `suggested_name` (заборонені символи, довжина, порожнє → `audioid-library`).

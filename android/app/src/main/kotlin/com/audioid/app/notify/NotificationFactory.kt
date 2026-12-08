@@ -58,12 +58,15 @@ class NotificationFactory(private val ctx: Context) {
             .build()
 
     /**
-     * Recognition (D-22, 03 §9): the title is EXACTLY the file name; no text, subText, bigText or ticker.
+     * Recognition (D-22, 03 §9): the title is the app name, and the body text is EXACTLY the file name.
+     * The name sits in the body, not the title, so smartwatches show it whole instead of scrolling it
+     * in the header. No subText, bigText or ticker.
      */
     fun recognition(name: String): Notification =
         NotificationCompat.Builder(ctx, Channels.RECOGNITION)
             .setSmallIcon(R.drawable.ic_stat_audioid)
-            .setContentTitle(name)
+            .setContentTitle(ctx.getString(R.string.app_name))
+            .setContentText(name)
             .setShowWhen(false)
             .setAutoCancel(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
