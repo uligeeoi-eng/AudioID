@@ -37,5 +37,7 @@ object Ic {
     val Close by lazy { vec("close", "M6 6l12 12M18 6L6 18") }
     val Check by lazy { vec("check", "M5 12l5 5 9-10") }
     val Warn by lazy { vec("warn", "M12 3l10 18H2zM12 10v5M12 18h.01") }
+    /** File outline with a slash: "source file not on this device" (neutral, not an error). */
+    val FileOff by lazy { vec("fileoff", "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M3 3l18 18") }
     val Stop by lazy { vec("stop", "M7 7h10v10H7z") }
 }
