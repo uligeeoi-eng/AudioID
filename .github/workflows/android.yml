@@ -242,7 +242,7 @@ jobs:
           KEY_PASSWORD: ${{ secrets.AUDIOID_KEY_PASSWORD }}
         run: |
           if [ -z "$KEYSTORE_BASE64$KEYSTORE_PASSWORD$KEY_ALIAS$KEY_PASSWORD" ]; then
-            mode=test
+            mode="test"
             pass="$(openssl rand -hex 16)"
             echo "::add-mask::$pass"
             keytool -genkeypair -keystore "$RUNNER_TEMP/release.keystore" -storepass "$pass" -keypass "$pass" \
@@ -252,7 +252,7 @@ jobs:
             printf 'AUDIOID_KEYSTORE_PASSWORD=%s\nAUDIOID_KEY_ALIAS=test\nAUDIOID_KEY_PASSWORD=%s\n' "$pass" "$pass" > "$RUNNER_TEMP/test-signing.env"
             echo "::warning title=Test signing::No AUDIOID_* signing secrets. The APK is signed with a throw-away key and cannot update earlier builds."
           else
-            mode=production
+            mode="production"
             for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
               if [ -z "${!name}" ]; then
                 echo "::error title=Signing secret missing::AUDIOID_${name} is not set, but the other signing secrets are. Set all four AUDIOID_* secrets or none."
@@ -399,7 +399,8 @@ jobs:
 
   # A record of every manual production build on main: version, build number, SHA-256 of the APK and a link to
   # the run. It is what the next run reads as "previous version", and what the repository front page shows
-  # under Releases. The APK itself is not attached: the repository is public, so a release asset would be too.
+  # under Releases. The signed APK is attached to the release as its only asset, so the recipients have one stable
+  # place to get the update (.../releases/latest). The owner accepted that the repository, and so the asset, is public.
   release:
     name: Release record
     needs: android
@@ -407,9 +408,39 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      contents: write
+      contents: write # create the release and upload the asset
+      actions: read # download the artifact of this very run
     steps:
-      - name: Create the release record
+      # Runs on every trial run too, so a branch run proves the download and the hash check without creating a release.
+      - name: Fetch the APK of this run and verify its SHA-256
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APK_NAME: ${{ needs.android.outputs.apk_name }}
+          APK_SHA256: ${{ needs.android.outputs.apk_sha256 }}
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name AudioID-Android-ARM64-Release --dir dist
+          # The artifact also carries the build report, the APK check and SHA256SUMS; only the APK goes to the release.
+          count="$(find dist -type f -name '*.apk' | wc -l)"
+          if [ "$count" -ne 1 ]; then
+            echo "::error::The release artifact must hold exactly one .apk, found ${count}:"
+            find dist -type f -ls
+            exit 1
+          fi
+          if [ ! -f "dist/${APK_NAME}" ]; then
+            echo "::error::Expected dist/${APK_NAME}, found:"
+            find dist -type f -ls
+            exit 1
+          fi
+          actual="$(sha256sum "dist/${APK_NAME}" | cut -d' ' -f1)"
+          if [ "$actual" != "$APK_SHA256" ]; then
+            echo "::error::SHA-256 mismatch for ${APK_NAME}: built ${APK_SHA256}, downloaded ${actual}"
+            exit 1
+          fi
+          echo "APK ${APK_NAME} downloaded, SHA-256 matches (${actual})."
+          ls -l dist
+
+      - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.android.outputs.version }}
@@ -419,6 +450,7 @@ jobs:
           APK_SHA256: ${{ needs.android.outputs.apk_sha256 }}
           VARIANT_NAME: ${{ inputs.variant }}
         run: |
+          set -euo pipefail
           tag="v${VERSION}-b${GITHUB_RUN_NUMBER}"
           title="AudioID ${VERSION} (збірка ${GITHUB_RUN_NUMBER})"
           if [ "$PREV_VERSION" = "none" ]; then prev="немає"; else prev="${PREV_VERSION} (збірка ${PREV_BUILD})"; fi
@@ -429,13 +461,15 @@ jobs:
             echo "- Варіант: ${VARIANT_NAME}"
             echo "- Коміт: ${GITHUB_SHA}"
             echo "- SHA-256 файлу \`${APK_NAME}\`: \`${APK_SHA256}\`"
-            echo "- APK: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID} (розділ Artifacts, зберігається 90 днів)"
+            echo "- Запуск збірки: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
             echo
-            echo "APK не додано до релізу, бо репозиторій публічний."
+            echo "APK у розділі Assets нижче. Встановлюється поверх попередньої версії: той самий підпис, номер збірки вищий."
           } > notes.md
           if [ "$GITHUB_REF" != "refs/heads/main" ]; then
             echo "Not main: the release ${tag} is not created (trial run). Notes would be:"
             cat notes.md
+            echo "Asset that would be attached:"
+            ls -l "dist/${APK_NAME}"
             echo "### Реліз ${tag} не створено: запуск не з main" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
@@ -443,6 +477,6 @@ jobs:
             echo "Release ${tag} already exists, nothing to do."
             exit 0
           fi
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+          gh release create "$tag" "dist/${APK_NAME}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "$title" --notes-file notes.md --latest
-          echo "### Створено реліз ${title}" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Створено реліз ${title} з APK" >> "$GITHUB_STEP_SUMMARY"
