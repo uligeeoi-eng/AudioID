@@ -212,9 +212,7 @@
     <string name="listen_preparing">Підготовка індексу…</string>
     <string name="listen_recognized">Розпізнано</string>
     <string name="listen_session_title">Останні за сесію</string>
-    <string name="listen_settings_line">Вікно %1$d с, пауза %2$d с</string>
     <string name="listen_stopping">Зупинка…</string>
-    <string name="listen_window">Вікно аналізу</string>
     <string name="mic_blocked_text">Дозвіл відхилено назавжди. Увімкніть його в налаштуваннях застосунку.</string>
     <string name="mic_blocked_title">Немає доступу до мікрофона</string>
     <string name="mic_explain">Мікрофон потрібен лише для розпізнавання; звук не записується і не залишає пристрій.</string>

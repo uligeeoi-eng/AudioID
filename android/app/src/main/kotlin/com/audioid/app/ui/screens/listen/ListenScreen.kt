@@ -65,7 +65,6 @@ import com.audioid.app.ui.store.AppStore
 import com.audioid.app.ui.theme.Ui
 import kotlinx.coroutines.delay
 import kotlin.math.ceil
-import com.audioid.app.ui.model.SettingKeys
 
 private val DEGRADED_CODES = setOf("W_MIC_SILENCED", "W_MIC_CLIPPING", "W_THERMAL")
 
@@ -106,8 +105,8 @@ fun ListenScreen(
             )
         }
         Column(
-            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 56.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Stage(store, run, busy || transitional) { vm.toggle() }
@@ -124,11 +123,6 @@ fun ListenScreen(
                 Txt(title, size = 26.sp, weight = FontWeight.SemiBold, align = TextAlign.Center)
                 if (run == ListenRun.Cooldown) Countdown(state.listen.pauseLeftMs ?: 0L)
                 if (run == ListenRun.Error && state.listen.errorCode != null) Mut(t.error(state.listen.errorCode!!), Modifier.padding(top = 4.dp), color = Ui.c.er, align = TextAlign.Center)
-                val s = state.settings
-                Mut(
-                    stringResource(R.string.listen_settings_line, s.int(SettingKeys.WINDOW_S, 10), s.int(SettingKeys.PAUSE_S, 5)),
-                    Modifier.padding(top = 4.dp),
-                )
             }
 
             if (run == ListenRun.Preparing) IndexBar(store)
@@ -227,9 +221,7 @@ private fun LiveBars(store: AppStore) {
     val ev by store.latest("listen.state").collectAsStateWithLifecycle()
     val ls = remember(ev) { ev?.data?.let(ListenState::fromJson) ?: ListenState.IDLE }
     Column(Modifier.fillMaxWidth()) {
-        Mut(stringResource(R.string.listen_window))
-        Box(Modifier.padding(top = 6.dp)) { Bar({ ls.windowFraction }) }
-        Mut(stringResource(R.string.listen_confidence), Modifier.padding(top = 12.dp, bottom = 6.dp))
+        Mut(stringResource(R.string.listen_confidence), Modifier.padding(bottom = 6.dp))
         Bar({ ls.confidence })
     }
 }
