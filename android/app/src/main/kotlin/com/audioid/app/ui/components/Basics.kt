@@ -36,7 +36,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -121,7 +120,7 @@ fun Chip(text: String, tone: Tone, modifier: Modifier = Modifier) {
     val filled = tone == Tone.Warn || tone == Tone.Err
     val frame = if (filled) Modifier.clip(CircleShape).background(toneBg(tone)).padding(horizontal = 8.dp, vertical = 2.dp) else Modifier
     Box(modifier.then(frame)) {
-        Txt(text, size = 12.sp, weight = FontWeight.Medium, color = toneFg(tone), maxLines = 1)
+        Txt(text, size = 13.sp, weight = FontWeight.Medium, color = toneFg(tone), maxLines = 1)
     }
 }
 
@@ -212,7 +211,7 @@ fun IconBtn(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Icon(icon, null, tint = tint, modifier = Modifier.size(24.dp))
-            if (label != null) Txt(label, size = 14.sp, color = tint)
+            if (label != null) Txt(label, size = 15.sp, color = tint)
         }
         if (badge > 0) {
             Box(
@@ -231,7 +230,7 @@ fun TextBtn(text: String, modifier: Modifier = Modifier, color: Color = Ui.c.tx,
         modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp).clip(AudioShapes.small)
             .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center,
-    ) { Txt(text, size = 14.sp, color = color, maxLines = 1) }
+    ) { Txt(text, size = 15.sp, color = color, maxLines = 1) }
 }
 
 /** "Усі / Зняти" pill in selection headers. */
@@ -247,7 +246,7 @@ fun PillBtn(icon: ImageVector, text: String, on: Boolean, desc: String, onClick:
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Icon(icon, null, tint = if (on) c.on else c.ac, modifier = Modifier.size(20.dp))
-        Txt(text, size = 14.sp, weight = FontWeight.SemiBold, color = if (on) c.on else c.ac)
+        Txt(text, size = 15.sp, weight = FontWeight.SemiBold, color = if (on) c.on else c.ac)
     }
 }
 
@@ -262,7 +261,7 @@ fun SelectionHeader(
 ) {
     Header {
         IconBtn(Ic.Close, stringResource(R.string.cd_cancel_selection), onClick = onClose)
-        Txt(stringResource(R.string.selected_count, count), Modifier.weight(1f), 22.sp, FontWeight.SemiBold, maxLines = 1)
+        Txt(stringResource(R.string.selected_count, count), Modifier.weight(1f), 20.sp, FontWeight.SemiBold, maxLines = 1)
         if (onAll != null) PillBtn(Ic.All, if (allOn) stringResource(R.string.action_deselect) else if (allTotal != null) stringResource(R.string.action_all_count, allTotal) else stringResource(R.string.action_all), allOn, stringResource(R.string.cd_select_all), onAll)
         trailing()
     }
@@ -306,13 +305,13 @@ fun Banner(text: String, action: String? = null, ok: Boolean = false, onAction: 
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Txt(text, Modifier.weight(1f), 14.sp)
+        Txt(text, Modifier.weight(1f), 15.sp)
         if (action != null) {
             Box(
                 Modifier.minimumInteractiveComponentSize().clip(RoundedCornerShape(8.dp))
                     .clickable(role = Role.Button, onClick = onAction),
                 contentAlignment = Alignment.Center,
-            ) { Txt(action, size = 14.sp, weight = FontWeight.SemiBold, color = c.ac, maxLines = 1) }
+            ) { Txt(action, size = 15.sp, weight = FontWeight.SemiBold, color = c.ac, maxLines = 1) }
         }
     }
 }
@@ -351,8 +350,8 @@ fun AudioSwitch(checked: Boolean, label: String, onChange: (Boolean) -> Unit) {
             .toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
             .semantics { contentDescription = label },
     ) {
-        Box(Modifier.size(46.dp, 28.dp).clip(CircleShape).background(if (checked) c.ac else c.sf2).border(1.dp, c.ln, CircleShape)) {
-            Box(Modifier.offset(x, 3.dp).size(22.dp).shadow(2.dp, CircleShape).background(Color(0xFFFFFBF5), CircleShape))
+        Box(Modifier.size(46.dp, 28.dp).clip(CircleShape).background(if (checked) c.ac else c.sf2).border(1.dp, if (checked) c.ac else c.ln, CircleShape)) {
+            Box(Modifier.offset(x, 3.dp).size(22.dp).background(if (checked) c.on else c.t2, CircleShape))
         }
     }
 }
@@ -361,18 +360,18 @@ fun AudioSwitch(checked: Boolean, label: String, onChange: (Boolean) -> Unit) {
 fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
     val c = Ui.c
     Row(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.sf2).padding(3.dp),
+        modifier.fillMaxWidth().clip(AudioShapes.control).background(c.sf2).padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         options.forEachIndexed { i, o ->
             val on = i == selected
             Box(
-                Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(9.dp))
-                    .then(if (on) Modifier.background(c.sf) else Modifier)
+                Modifier.weight(1f).height(48.dp).clip(AudioShapes.small)
+                    .then(if (on) Modifier.background(c.ac) else Modifier)
                     .selectable(selected = on, role = Role.RadioButton) { onSelect(i) },
                 contentAlignment = Alignment.Center,
             ) {
-                Txt(o, size = 13.sp, weight = if (on) FontWeight.SemiBold else FontWeight.Normal, color = if (on) c.tx else c.t2, maxLines = 1)
+                Txt(o, size = 13.sp, weight = if (on) FontWeight.SemiBold else FontWeight.Normal, color = if (on) c.on else c.t2, maxLines = 1)
             }
         }
     }
@@ -383,12 +382,12 @@ fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, mod
 fun FilterChip(text: String, on: Boolean, onClick: () -> Unit) {
     val c = Ui.c
     Box(
-        Modifier.defaultMinSize(minHeight = 44.dp).clip(CircleShape)
-            .background(if (on) c.acb else c.sf)
-            .then(if (on) Modifier else Modifier.border(1.dp, c.ln, CircleShape))
+        Modifier.defaultMinSize(minHeight = 44.dp).clip(AudioShapes.control)
+            .background(if (on) c.ac else Color.Transparent)
+            .then(if (on) Modifier else Modifier.border(1.dp, c.ln, AudioShapes.control))
             .selectable(selected = on, role = Role.Tab, onClick = onClick).padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center,
-    ) { Txt(text, size = 14.sp, weight = if (on) FontWeight.SemiBold else FontWeight.Normal, color = if (on) c.ac else c.t2, maxLines = 1) }
+    ) { Txt(text, size = 15.sp, weight = if (on) FontWeight.SemiBold else FontWeight.Normal, color = if (on) c.on else c.t2, maxLines = 1) }
 }
 
 // ---------- list rows ----------

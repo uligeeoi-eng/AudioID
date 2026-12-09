@@ -124,7 +124,7 @@ fun AudioIdRoot(store: AppStore, onCloseApp: () -> Unit = {}) {
 @Composable
 private fun Splash() {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Txt(stringResource(R.string.app_name), size = 28.sp, weight = FontWeight.SemiBold)
+        Txt(stringResource(R.string.app_name), size = 26.sp, weight = FontWeight.SemiBold)
     }
 }
 
@@ -138,7 +138,7 @@ private fun StartupError(code: String, store: AppStore, onClose: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Txt(stringResource(R.string.startup_failed_title), size = 22.sp, weight = FontWeight.SemiBold, align = TextAlign.Center)
+        Txt(stringResource(R.string.startup_failed_title), size = 20.sp, weight = FontWeight.SemiBold, align = TextAlign.Center)
         Mut(stringResource(R.string.startup_error_code, code), align = TextAlign.Center)
         AudioButton(stringResource(R.string.action_export_logs), Modifier.fillMaxWidth(), enabled = !exporting) {
             exporting = true
@@ -245,6 +245,6 @@ private fun NavTab(icon: ImageVector, label: String, on: Boolean, modifier: Modi
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
         Icon(icon, null, tint = if (on) c.ac else c.t2, modifier = Modifier.size(26.dp))
-        Txt(label, size = 12.sp, weight = if (on) FontWeight.Medium else FontWeight.Normal, color = if (on) c.ac else c.t2, maxLines = 1)
+        Txt(label, size = 13.sp, weight = if (on) FontWeight.Medium else FontWeight.Normal, color = if (on) c.ac else c.t2, maxLines = 1)
     }
 }

@@ -5,7 +5,7 @@ import androidx.compose.ui.unit.dp
 
 object AudioShapes {
     /** Radius scale: one step per kind of surface, not one radius for everything. */
-    val small = RoundedCornerShape(8.dp)      // inline hit areas: icon and text buttons
-    val control = RoundedCornerShape(12.dp)   // buttons, fields, banners, snackbars
-    val sheet = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    val small = RoundedCornerShape(6.dp)      // inline hit areas: icon and text buttons, segments inside a track
+    val control = RoundedCornerShape(10.dp)   // buttons, fields, banners, snackbars, segmented tracks
+    val sheet = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
 }

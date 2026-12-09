@@ -1,6 +1,9 @@
 package com.audioid.app.ui.screens.listen
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,28 +16,24 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -47,7 +46,6 @@ import com.audioid.app.ui.components.AudioButton
 import com.audioid.app.ui.components.AudioCard
 import com.audioid.app.ui.components.Banner
 import com.audioid.app.ui.components.Bar
-import com.audioid.app.ui.components.BtnKind
 import com.audioid.app.ui.components.Header
 import com.audioid.app.ui.components.Ic
 import com.audioid.app.ui.components.IconBtn
@@ -66,15 +64,12 @@ import com.audioid.app.ui.screens.BannerActions
 import com.audioid.app.ui.store.AppStore
 import com.audioid.app.ui.theme.Ui
 import kotlinx.coroutines.delay
-import kotlin.math.PI
 import kotlin.math.ceil
-import kotlin.math.min
-import kotlin.math.sin
 import com.audioid.app.ui.model.SettingKeys
 
 private val DEGRADED_CODES = setOf("W_MIC_SILENCED", "W_MIC_CLIPPING", "W_THERMAL")
 
-/** Listen area: waves + big button, live progress, last result; also carries the former "Головна" summary. */
+/** Listen area: big button + level meter, live progress, last result; also carries the former "Головна" summary. */
 @Composable
 fun ListenScreen(
     store: AppStore,
@@ -126,9 +121,8 @@ fun ListenScreen(
                     ListenRun.Stopping -> stringResource(R.string.listen_stopping)
                     ListenRun.Error -> stringResource(R.string.listen_error)
                 }
-                Txt(title, size = 28.sp, weight = FontWeight.SemiBold, align = TextAlign.Center)
+                Txt(title, size = 26.sp, weight = FontWeight.SemiBold, align = TextAlign.Center)
                 if (run == ListenRun.Cooldown) Countdown(state.listen.pauseLeftMs ?: 0L)
-                if (run == ListenRun.Idle) Mut(stringResource(R.string.listen_tap_hint), Modifier.padding(top = 4.dp))
                 if (run == ListenRun.Error && state.listen.errorCode != null) Mut(t.error(state.listen.errorCode!!), Modifier.padding(top = 4.dp), color = Ui.c.er, align = TextAlign.Center)
                 val s = state.settings
                 Mut(
@@ -233,8 +227,7 @@ private fun LiveBars(store: AppStore) {
     val ev by store.latest("listen.state").collectAsStateWithLifecycle()
     val ls = remember(ev) { ev?.data?.let(ListenState::fromJson) ?: ListenState.IDLE }
     Column(Modifier.fillMaxWidth()) {
-        Mut(stringResource(R.string.listen_analyzing))
-        Mut(stringResource(R.string.listen_window), Modifier.padding(top = 8.dp))
+        Mut(stringResource(R.string.listen_window))
         Box(Modifier.padding(top = 6.dp)) { Bar({ ls.windowFraction }) }
         Mut(stringResource(R.string.listen_confidence), Modifier.padding(top = 12.dp, bottom = 6.dp))
         Bar({ ls.confidence })
@@ -260,58 +253,45 @@ private fun Countdown(pauseLeftMs: Long) {
     Mut(stringResource(R.string.listen_cooldown_seconds, ceil(left / 1000.0).toInt()), Modifier.padding(top = 4.dp))
 }
 
+/** The button carries its own word; under it a ruler-style meter whose ticks light up with `listen.level` (-90..0 dB). */
 @Composable
 private fun Stage(store: AppStore, run: ListenRun, disabled: Boolean, onClick: () -> Unit) {
     val c = Ui.c
     val idle = run == ListenRun.Idle || run == ListenRun.Error
-    val desc = stringResource(if (idle) R.string.cd_listen else R.string.cd_stop)
+    val label = stringResource(if (idle) R.string.cd_listen else R.string.cd_stop)
     val levelEv by store.latest("listen.level").collectAsStateWithLifecycle()
-    Box(Modifier.fillMaxWidth().height(240.dp), contentAlignment = Alignment.Center) {
-        Waves(run) { levelEv?.data?.let { ((it.optDouble("db", -90.0) + 90.0) / 90.0).coerceIn(0.0, 1.0).toFloat() } ?: 0f }
+    val live = run == ListenRun.Listening
+    val level = if (live) levelEv?.data?.let { ((it.optDouble("db", -90.0) + 90.0) / 90.0).coerceIn(0.0, 1.0).toFloat() } ?: 0f else 0f
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
-            Modifier.alpha(if (disabled) .7f else 1f).size(128.dp)
-                .clip(CircleShape).background(c.ac)
-                .clickable(enabled = !disabled, role = Role.Button, onClick = onClick)
-                .semantics { contentDescription = desc },
+            Modifier.alpha(if (disabled) .6f else 1f).size(128.dp).clip(CircleShape)
+                .then(if (idle) Modifier.background(c.ac) else Modifier.border(1.5.dp, c.ac, CircleShape))
+                .clickable(enabled = !disabled, role = Role.Button, onClick = onClick),
             contentAlignment = Alignment.Center,
-        ) { Icon(if (idle) Ic.Note else Ic.Stop, null, tint = c.on, modifier = Modifier.size(48.dp)) }
+        ) { Txt(label, size = 16.sp, weight = FontWeight.SemiBold, color = if (idle) c.on else c.tx, maxLines = 1) }
+        LevelMeter(level, live, Modifier.padding(top = 28.dp).widthIn(max = 320.dp).fillMaxWidth().height(32.dp))
     }
 }
 
+/** 46 ticks, a long one every fifth (every 9 dB). Lit ticks are ink, the top of the scale warns, the very top is clipping. */
 @Composable
-private fun Waves(run: ListenRun, level: () -> Float) {
-    val color = Ui.c.ac
-    val strength = if (Ui.c.dark) 1f else 1.7f
-    var t by remember { mutableFloatStateOf(0f) }
-    var amp by remember { mutableFloatStateOf(.08f) }
-    LaunchedEffect(run) {
-        while (true) {
-            withFrameNanos {
-                val target = when (run) {
-                    ListenRun.Listening -> .14f + level() * .55f
-                    ListenRun.Preparing -> .12f
-                    else -> .07f
-                }
-                amp += (target - amp) * .06f
-                t += .015f + amp * .03f
+private fun LevelMeter(level: Float, live: Boolean, modifier: Modifier = Modifier) {
+    val c = Ui.c
+    val shown by animateFloatAsState(level, tween(160), label = "level")
+    Canvas(modifier) {
+        val n = 46
+        for (i in 0 until n) {
+            val frac = i / (n - 1f)
+            val major = i % 5 == 0
+            val len = if (major) size.height else size.height * .55f
+            val color = when {
+                !live || frac > shown -> c.ln
+                frac > .93f -> c.er
+                frac > .8f -> c.wn
+                else -> c.tx
             }
-        }
-    }
-    androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(240.dp)) {
-        val w = size.width
-        val h = size.height
-        listOf(Triple(1f, .5f, 0f), Triple(1.6f, .3f, 1.7f), Triple(2.3f, .18f, 3.1f)).forEach { (freq, alpha, off) ->
-            val path = Path()
-            var x = 0f
-            var first = true
-            while (x <= w) {
-                val k = x / w
-                val env = sin(PI.toFloat() * k)
-                val y = h / 2 + sin(k * PI.toFloat() * 2f * freq * 2f + t * (1f + off * .2f) + off) * amp * h * .5f * env
-                if (first) { path.moveTo(x, y); first = false } else path.lineTo(x, y)
-                x += 3f
-            }
-            drawPath(path, color.copy(alpha = min(1f, alpha * strength)), style = Stroke(width = 2.dp.toPx()))
+            val x = frac * size.width
+            drawLine(color, Offset(x, size.height), Offset(x, size.height - len), strokeWidth = (if (major) 2.dp else 1.5.dp).toPx())
         }
     }
 }

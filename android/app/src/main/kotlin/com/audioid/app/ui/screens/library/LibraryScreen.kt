@@ -167,7 +167,7 @@ fun LibraryScreen(store: AppStore, vm: LibraryViewModel, onOpenCompile: () -> Un
             }
         }
         if (sel == null && collSel == null) {
-            // "128 пісень · 120 готово" (01 §6.2)
+            // "128 пісень, готово 120" (01 §6.2)
             val line = when {
                 root || ui.view == LibView.All && ui.query.isEmpty() && ui.filter == LibFilter.All ->
                     stringResource(R.string.library_counts, t.songs(state.allTracks.trackCount), state.allTracks.compiledCount)
@@ -243,7 +243,7 @@ fun LibraryScreen(store: AppStore, vm: LibraryViewModel, onOpenCompile: () -> Un
                     Column(Modifier.weight(1f)) {
                         Txt(row.name, size = 16.sp, weight = FontWeight.Medium, maxLines = 1)
                         Row(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Mut(Formatters.duration(row.durationMs, row.durationExact) + " · " + Formatters.size(row.size))
+                            Mut(Formatters.duration(row.durationMs, row.durationExact) + ", " + Formatters.size(row.size))
                             StatusChip(row.status)
                             t.dupKind(row.dup.kind)?.let { kind -> Chip(kind, Tone.Warn, Modifier.clickable(role = Role.Button) { vm.showDetail(row.id) }) }
                         }
@@ -360,7 +360,7 @@ private fun DeleteLibraryDialog(c: CollectionRow, t: Texts, onConfirm: (withTrac
     val kept = c.trackCount - c.exclusiveCount
     AlertDialog(
         onDismissRequest = onDismiss, containerColor = ui.sf,
-        title = { Txt(stringResource(R.string.delete_library_title, c.name), size = 18.sp, weight = FontWeight.SemiBold) },
+        title = { Txt(stringResource(R.string.delete_library_title, c.name), size = 20.sp, weight = FontWeight.SemiBold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 RadioOption(choice == 0, stringResource(R.string.delete_library_opt_only), null) { choice = 0 }
@@ -478,7 +478,7 @@ private fun TrackDetailSheet(d: TrackDetail, onDismiss: () -> Unit) {
             add(stringResource(R.string.detail_added_at, Formatters.dateTime(r.addedAtMs)))
             if (r.status == TrackStatus.Failed) add(t.error(r.errorCode ?: "E_IO"))
             if (r.status == TrackStatus.Outdated) add(t.outdatedReason(r.outdatedReason))
-            t.dupKind(r.dup.kind)?.let { add(it + (d.dupOf?.let { o -> " · " + stringResource(R.string.detail_dup_of, o.name) } ?: "")) }
+            t.dupKind(r.dup.kind)?.let { add(it + (d.dupOf?.let { o -> ", " + stringResource(R.string.detail_dup_of, o.name) } ?: "")) }
             if (d.groupMembers.isNotEmpty()) add(stringResource(R.string.detail_group, d.groupMembers.joinToString(", ") { it.name }))
             if (d.collections.isNotEmpty()) add(stringResource(R.string.detail_libraries, d.collections.joinToString(", ") { it.name }))
             if (!r.sourceOk) add(stringResource(R.string.detail_no_source))

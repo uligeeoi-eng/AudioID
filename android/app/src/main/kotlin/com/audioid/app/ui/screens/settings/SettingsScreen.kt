@@ -61,6 +61,9 @@ private val HISTORY_MAX = listOf(1000, 5000, 20000)
 private val PAUSES = listOf(0, 5, 10, 30, 60)
 private val SENS = listOf("strict", "balanced", "sensitive")
 
+/** `listen.repeat_min_gap_s` moves in 5 s steps (core range 5..120). */
+private const val REPEAT_GAP_STEP_S = 5
+
 /** Core floor and step for `memory.limit_mb` (memory.rs): the slider moves only on these values. */
 private const val MEMORY_FLOOR_MB = 256
 private const val MEMORY_STEP_MB = 64
@@ -91,6 +94,13 @@ fun SettingsScreen(store: AppStore, vm: SettingsViewModel) {
                     hint = stringResource(listOf(R.string.sens_hint_strict, R.string.sens_hint_balanced, R.string.sens_hint_sensitive)[SENS.indexOf(s.str(SettingKeys.SENSITIVITY, "balanced")).coerceAtLeast(0)]),
                 ) { vm.set(SettingKeys.SENSITIVITY, SENS[it]) }
                 SwitchRow(stringResource(R.string.setting_repeat_guard), s.bool(SettingKeys.REPEAT_GUARD, true)) { vm.set(SettingKeys.REPEAT_GUARD, it) }
+                if (s.bool(SettingKeys.REPEAT_GUARD, true)) {
+                    val gap = s.range(SettingKeys.REPEAT_MIN_GAP_S, 5, 120)
+                    SliderRow(
+                        stringResource(R.string.setting_repeat_gap), s.int(SettingKeys.REPEAT_MIN_GAP_S, 15), gap.min, gap.max,
+                        stringResource(R.string.unit_s), step = REPEAT_GAP_STEP_S,
+                    ) { vm.set(SettingKeys.REPEAT_MIN_GAP_S, it) }
+                }
                 SegRow(
                     stringResource(R.string.setting_auto_stop),
                     listOf(stringResource(R.string.auto_stop_off), stringResource(R.string.auto_stop_30), stringResource(R.string.auto_stop_60), stringResource(R.string.auto_stop_120)),
@@ -138,7 +148,6 @@ fun SettingsScreen(store: AppStore, vm: SettingsViewModel) {
                 }
                 ButtonRow(stringResource(R.string.action_import_pack), enabled = !ui.isBusy("pack_import"), onClick = vm::importPack)
                 ButtonRow(stringResource(R.string.action_export_all), enabled = !ui.isBusy("pack_export"), onClick = vm::exportAllCompiled)
-                Mut(stringResource(R.string.exchange_pc_hint), Modifier.padding(top = 4.dp, bottom = 8.dp))
             }
 
             Group(R.string.settings_group_data) {
@@ -181,16 +190,21 @@ private fun Group(titleRes: Int, content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun SliderRow(label: String, value: Int, min: Int, max: Int, suffix: String, onChange: (Int) -> Unit) {
+private fun SliderRow(label: String, value: Int, min: Int, max: Int, suffix: String, step: Int = 1, onChange: (Int) -> Unit) {
     val c = Ui.c
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 52.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Txt(label, Modifier.weight(1f))
             Txt("$value$suffix", weight = FontWeight.Bold)
         }
+        // Continuous track (no tick marks); the value is snapped to the step in the callback.
         Slider(
-            value = value.toFloat().coerceIn(min.toFloat(), max.toFloat()), onValueChange = { onChange(it.roundToInt()) },
-            valueRange = min.toFloat()..max.toFloat(), steps = (max - min - 1).coerceAtLeast(0),
+            value = value.toFloat().coerceIn(min.toFloat(), max.toFloat()),
+            onValueChange = { raw ->
+                val snapped = min + ((raw - min) / step).roundToInt() * step
+                onChange(snapped.coerceIn(min, max))
+            },
+            valueRange = min.toFloat()..max.toFloat(),
             colors = SliderDefaults.colors(thumbColor = c.ac, activeTrackColor = c.ac, inactiveTrackColor = c.sf2),
         )
     }
