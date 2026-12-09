@@ -426,14 +426,16 @@ jobs:
           APK_SHA256: ${{ needs.android.outputs.apk_sha256 }}
         run: |
           set -euo pipefail
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name AudioID.apk --dir dist
-          # The artifact is the bare AudioID.apk (the same bytes as the versioned file of the build job).
-          count="$(find dist -type f -name '*.apk' | wc -l)"
-          if [ "$count" -ne 1 ]; then
-            echo "::error::The release artifact must hold exactly one .apk, found ${count}:"
-            find dist -type f -ls
+          # The artifact was uploaded with archive: false, so the download is the raw file, not a zip.
+          artifact_id="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts" \
+            --jq '[.artifacts[] | select(.name == "AudioID.apk")] | if length == 1 then .[0].id else empty end')"
+          if [ -z "$artifact_id" ]; then
+            echo "::error::Expected exactly one artifact named AudioID.apk in this run"
             exit 1
           fi
+          mkdir -p dist
+          gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}/zip" > "dist/${APK_NAME}"
+          file "dist/${APK_NAME}" || true
           if [ ! -f "dist/${APK_NAME}" ]; then
             echo "::error::Expected dist/${APK_NAME}, found:"
             find dist -type f -ls
