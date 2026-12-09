@@ -2,7 +2,8 @@
 """Inspects a built APK: ABI set, ELF headers and segments, zip alignment, JNI contract, signature.
 
 Usage: tools/verify_apk.py APK --signing {unsigned,signed} [--report FILE]
-                           [--version-code N] [--cert-sha256 HEX]
+                           [--version-code N] [--version-name X.Y.Z] [--cert-sha256 HEX]
+--version-name: the APK must carry exactly this versionName (the version chosen for the build).
 --version-code: the APK must carry exactly this versionCode (CI passes the run number, so every build is
                 newer than the previous one and installs over it).
 --cert-sha256:  the APK must be signed by this certificate (SHA-256, hex). A different key cannot update
@@ -65,6 +66,7 @@ def main():
     ap.add_argument("--signing", choices=["unsigned", "signed"], required=True)
     ap.add_argument("--report", type=Path)
     ap.add_argument("--version-code", type=int)
+    ap.add_argument("--version-name")
     ap.add_argument("--cert-sha256")
     args = ap.parse_args()
 
@@ -90,7 +92,11 @@ def main():
         code, badging = run(tools / "aapt2", "dump", "badging", apk)
         check("Package is readable (aapt2)", code == 0 and "name='com.audioid.app'" in badging)
         vcode = re.search(r"versionCode='(\d+)'", badging)
-        notes.append(f"versionCode: {vcode[1] if vcode else '?'}")
+        vname = re.search(r"versionName='([^']*)'", badging)
+        notes.append(f"versionCode: {vcode[1] if vcode else '?'}, versionName: {vname[1] if vname else '?'}")
+        if args.version_name is not None:
+            check(f"versionName is {args.version_name}", vname and vname[1] == args.version_name,
+                  f"found {vname and vname[1]}")
         if args.version_code is not None:
             check(f"versionCode is {args.version_code} (newer than every earlier build)",
                   vcode and int(vcode[1]) == args.version_code, f"found {vcode and vcode[1]}")

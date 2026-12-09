@@ -1,5 +1,9 @@
 name: Android ARM64
 
+# Name of a manual run in the Actions list: the variant and the version typed, so the list doubles as a history.
+# Empty for pushes and pull requests, which keep the default name.
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('{0} · {1}', inputs.variant, inputs.version && format('v{0}', inputs.version) || 'версія без змін') || '' }}
+
 on:
   push:
   pull_request:
@@ -7,12 +11,19 @@ on:
     inputs:
       variant:
         description: >-
-          checked = release APK plus all tests and checks (slower).
-          optimized = the same release APK without tests, lint and clippy (faster).
-          Both use the same key and the same versionCode counter, so each installs over the other.
+          checked = тести і збірка APK (повна перевірка).
+          build = лише збірка APK, без тестів (швидше).
+          tests = лише тести, без APK (найшвидше).
         type: choice
-        options: [checked, optimized]
+        options: [checked, build, tests]
         default: checked
+      version:
+        description: >-
+          Нова версія застосунку, наприклад 0.2.0. Порожньо = версія не змінюється.
+          Яка була попередня, видно в розділі Releases на головній сторінці репозиторію. Для tests не потрібна.
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -23,8 +34,10 @@ concurrency:
 
 # Pinned tool versions. Rust: rust/rust-toolchain.toml. Gradle: android/gradle/wrapper.
 env:
-  # Pushes and pull requests always run the checked variant.
+  # Pushes and pull requests run the checked variant.
   VARIANT: ${{ inputs.variant || 'checked' }}
+  RUN_CHECKS: ${{ inputs.variant != 'build' }}   # tests and checked
+  BUILD_APK: ${{ inputs.variant != 'tests' }}    # checked and build
   JAVA_VERSION: "17"
   NDK_VERSION: "28.2.13676358"          # keep equal to `ndkVersion` in android/app/build.gradle.kts
   BUILD_TOOLS_VERSION: "35.0.0"
@@ -40,7 +53,7 @@ defaults:
 jobs:
   rust:
     name: Rust checks
-    if: ${{ inputs.variant != 'optimized' }}
+    if: ${{ inputs.variant != 'build' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -87,15 +100,35 @@ jobs:
           ../tools/run-logged.sh cargo-deny "$RUNNER_TEMP/$pkg/cargo-deny" check
 
   android:
-    name: ARM64 release APK
+    name: Android
     needs: rust
-    # The rust job is skipped in the optimized variant; a failed or cancelled rust job still stops the build.
+    # The rust job is skipped in the build variant; a failed or cancelled rust job still stops everything.
     if: ${{ !cancelled() && (needs.rust.result == 'success' || needs.rust.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    outputs:
+      signing_mode: ${{ steps.signing_key.outputs.mode }}
+      version: ${{ steps.version.outputs.version }}
+      prev_version: ${{ steps.version.outputs.prev_version }}
+      prev_build: ${{ steps.version.outputs.prev_build }}
+      apk_name: ${{ steps.verify.outputs.apk_name }}
+      apk_sha256: ${{ steps.verify.outputs.apk_sha256 }}
     steps:
       # ── 1. Environment ───────────────────────────────────────────────────
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The version typed in the run form (or the base one) and the previous release. Gradle reads AUDIOID_VERSION.
+      - name: Resolve version
+        id: version
+        if: ${{ env.BUILD_APK == 'true' }}
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: tools/resolve-version.sh
+
+      - name: Self-test of the CI scripts
+        if: ${{ env.RUN_CHECKS == 'true' }}
+        run: tools/tests/resolve-version-test.sh
 
       - name: Validate Gradle wrapper
         uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
@@ -110,7 +143,9 @@ jobs:
             android/gradle/libs.versions.toml
             android/gradle/wrapper/gradle-wrapper.properties
 
+      # Rust for Android is needed only to build the APK; the Kotlin unit tests run with -PskipRust.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ env.BUILD_APK == 'true' }}
         with:
           path: |
             ~/.cargo/registry
@@ -120,6 +155,7 @@ jobs:
           key: rust-android-${{ runner.os }}-${{ env.CARGO_NDK_VERSION }}-${{ env.NDK_VERSION }}-${{ hashFiles('rust/rust-toolchain.toml', 'rust/Cargo.lock') }}
 
       - name: Install Rust toolchain and cargo-ndk
+        if: ${{ env.BUILD_APK == 'true' }}
         working-directory: rust
         run: |
           rustup toolchain install
@@ -131,28 +167,32 @@ jobs:
         run: |
           sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$sdkmanager" --licenses >/dev/null || true
-          "$sdkmanager" "platform-tools" "platforms;android-36" \
-            "build-tools;${BUILD_TOOLS_VERSION}" "ndk;${NDK_VERSION}" >/dev/null
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          packages=("platform-tools" "platforms;android-36" "build-tools;${BUILD_TOOLS_VERSION}")
+          if [ "$BUILD_APK" = "true" ]; then
+            packages+=("ndk;${NDK_VERSION}")
+            echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          fi
+          "$sdkmanager" "${packages[@]}" >/dev/null
 
       - name: Tool versions
         run: |
           mkdir -p out/release out/diagnostics
           {
             echo "commit      ${GITHUB_SHA}"
-            (cd rust && rustc --version && cargo --version && cargo ndk --version)
+            echo "variant     ${VARIANT}"
+            if [ "$BUILD_APK" = "true" ]; then (cd rust && rustc --version && cargo --version && cargo ndk --version); fi
             java -version 2>&1 | head -1
             (cd android && ./gradlew --version --console=plain | grep -E '^Gradle ')
-            echo "NDK         ${NDK_VERSION}"
+            if [ "$BUILD_APK" = "true" ]; then echo "NDK         ${NDK_VERSION}"; fi
             echo "build-tools ${BUILD_TOOLS_VERSION}"
           } | tee out/diagnostics/tool-versions.txt
 
       # ── 3. Rust ARM64 release (stage 2 is the `rust` job) ────────────────
       # Checked variant only: an early Rust failure is reported here, before the Android checks.
-      # The optimized variant leaves it to the Gradle build below, which compiles the same code with the same profile.
+      # The build variant leaves it to the Gradle build below, which compiles the same code with the same profile.
       - name: cargo ndk build (arm64-v8a, release)
         id: rust_arm64
-        if: ${{ env.VARIANT != 'optimized' }}
+        if: ${{ env.BUILD_APK == 'true' && env.RUN_CHECKS == 'true' }}
         working-directory: rust
         run: |
           ../tools/run-logged.sh cargo-ndk cargo ndk --platform 28 -t arm64-v8a \
@@ -164,25 +204,25 @@ jobs:
       # ── 4. Android checks ────────────────────────────────────────────────
       - name: Unit tests (JVM, Kotlin, UI logic)
         id: unit_tests
-        if: ${{ env.VARIANT != 'optimized' }}
+        if: ${{ env.RUN_CHECKS == 'true' }}
         working-directory: android
         run: ../tools/run-logged.sh unit-tests ./gradlew :app:testDebugUnitTest -PskipRust --console=plain --continue
 
       - name: Compile instrumented tests (not executed, no ARM64 device)
         id: android_test_compile
-        if: ${{ !cancelled() && env.VARIANT != 'optimized' }}
+        if: ${{ !cancelled() && env.RUN_CHECKS == 'true' && env.BUILD_APK == 'true' }}
         working-directory: android
         run: ../tools/run-logged.sh android-test-compile ./gradlew :app:compileDebugAndroidTestKotlin -PskipRust --console=plain
 
       - name: Android Lint
         id: lint
-        if: ${{ !cancelled() && env.VARIANT != 'optimized' }}
+        if: ${{ !cancelled() && env.RUN_CHECKS == 'true' && env.BUILD_APK == 'true' }}
         working-directory: android
         run: ../tools/run-logged.sh lint ./gradlew :app:lintRelease -PskipRust --console=plain
 
       - name: Manifest permission whitelist
         id: manifest
-        if: ${{ !cancelled() && env.VARIANT != 'optimized' }}
+        if: ${{ !cancelled() && env.RUN_CHECKS == 'true' && env.BUILD_APK == 'true' }}
         working-directory: android
         run: ../tools/run-logged.sh manifest-permissions ./gradlew checkManifestPermissions -PskipRust --console=plain
 
@@ -194,6 +234,7 @@ jobs:
       #    the next build has a different key, so it cannot update this one (uninstall first).
       - name: Prepare release signing key
         id: signing_key
+        if: ${{ env.BUILD_APK == 'true' }}
         env:
           KEYSTORE_BASE64: ${{ secrets.AUDIOID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.AUDIOID_KEYSTORE_PASSWORD }}
@@ -224,9 +265,11 @@ jobs:
             echo "SIGNING_MODE=$mode"
             echo "AUDIOID_KEYSTORE_FILE=$RUNNER_TEMP/release.keystore"
           } >> "$GITHUB_ENV"
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
 
       - name: gradlew clean + :app:assembleRelease
         id: assemble
+        if: ${{ env.BUILD_APK == 'true' }}
         working-directory: android
         env:
           AUDIOID_KEYSTORE_PASSWORD: ${{ secrets.AUDIOID_KEYSTORE_PASSWORD }}
@@ -242,31 +285,37 @@ jobs:
 
       - name: checkElfAlignment (Gradle task)
         id: elf_task
+        if: ${{ env.BUILD_APK == 'true' }}
         working-directory: android
         run: ../tools/run-logged.sh check-elf-alignment ./gradlew checkElfAlignment --console=plain
 
       # ── 6. APK verification ──────────────────────────────────────────────
       - name: Verify APK
         id: verify
+        if: ${{ env.BUILD_APK == 'true' }}
         run: |
           # Exactly one APK: a single ABI (arm64-v8a) and no split/test copies.
           mapfile -t apks < <(find android/app/build/outputs/apk/release -name '*.apk')
           test "${#apks[@]}" -eq 1
-          version="$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' android/app/build.gradle.kts)"
-          kind=release; if [ "$VARIANT" = "optimized" ]; then kind=optimized; fi
+          # The file name carries the version and the build number, so two downloads are easy to tell apart.
           suffix=""
           if [ "$SIGNING_MODE" = "test" ]; then suffix="-TEST-SIGNED-no-update"; fi
-          apk="out/release/AudioID-${version}-arm64-v8a-${kind}${suffix}.apk"
+          apk="out/release/AudioID-${AUDIOID_VERSION}-b${GITHUB_RUN_NUMBER}-arm64-v8a${suffix}.apk"
           cp "${apks[0]}" "$apk"
           # An update installs only if the APK is newer (versionCode = run number) and signed by the same key.
-          checks=(--version-code "$GITHUB_RUN_NUMBER")
+          checks=(--version-code "$GITHUB_RUN_NUMBER" --version-name "$AUDIOID_VERSION")
           if [ "$SIGNING_MODE" = "production" ]; then
             checks+=(--cert-sha256 "$(tr -d '[:space:]' < tools/release-cert.sha256)")
           fi
           python3 tools/verify_apk.py "$apk" --signing signed --report out/release/apk-verification.md "${checks[@]}"
+          {
+            echo "apk_name=$(basename "$apk")"
+            echo "apk_sha256=$(sha256sum "$apk" | cut -d' ' -f1)"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Unstripped Rust symbols for ndk-stack
         id: symbols
+        if: ${{ env.BUILD_APK == 'true' }}
         run: |
           lib=rust/target/aarch64-linux-android/release/libaudioid_jni.so   # left there by Gradle's buildRust
           bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
@@ -290,18 +339,26 @@ jobs:
         run: |
           mkdir -p out/release out/diagnostics
           report=out/release/build-report.md
+          case "$VARIANT" in
+            checked) what="tests and APK (full check)" ;;
+            build)   what="APK only, tests skipped" ;;
+            tests)   what="tests only, no APK" ;;
+            *)       what="$VARIANT" ;;
+          esac
           {
             echo "# AudioID build report"
             echo
             echo "- Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
             echo "- Commit: ${GITHUB_SHA} (${GITHUB_REF_NAME})"
-            echo "- Variant: ${VARIANT} ($([ "$VARIANT" = optimized ] && echo 'tests, lint and clippy skipped' || echo 'all tests and checks'))"
-            if [ "$SIGNING_MODE" = "production" ]; then
-              echo "- Signing: production key from repository secrets (updates install over the previous build)"
-            else
-              echo "- Signing: **TEST key, generated for this run**. Not for updates: uninstall the app before installing."
+            echo "- Variant: ${VARIANT} (${what})"
+            if [ "$BUILD_APK" = "true" ]; then
+              echo "- Version: ${AUDIOID_VERSION:-unknown}, versionCode ${GITHUB_RUN_NUMBER} (run number, increases with every build)"
+              if [ "${SIGNING_MODE:-}" = "production" ]; then
+                echo "- Signing: production key from repository secrets (updates install over the previous build)"
+              else
+                echo "- Signing: **TEST key, generated for this run**. Not for updates: uninstall the app before installing."
+              fi
             fi
-            echo "- versionCode: ${GITHUB_RUN_NUMBER} (run number, increases with every build)"
             echo
             echo '```'; cat out/diagnostics/tool-versions.txt 2>/dev/null; echo '```'
             echo
@@ -310,7 +367,11 @@ jobs:
             echo "| Rust job (fmt, test, clippy, deny) | ${RUST_RESULT} |"
             jq -r 'to_entries[] | select(.value.outcome != null) | "| \(.key) | \(.value.outcome) |"' <<<"$STEPS_JSON"
             echo
-            cat out/release/apk-verification.md 2>/dev/null || echo "APK verification did not run."
+            if [ "$BUILD_APK" = "true" ]; then
+              cat out/release/apk-verification.md 2>/dev/null || echo "APK verification did not run."
+            else
+              echo "The APK was not built in this variant."
+            fi
           } > "$report"
           cat "$report" >> "$GITHUB_STEP_SUMMARY"
           (cd out/release && sha256sum ./*.apk > SHA256SUMS 2>/dev/null) || rm -f out/release/SHA256SUMS
@@ -321,10 +382,10 @@ jobs:
           rm -f "$RUNNER_TEMP/release.keystore"
 
       - name: Upload release APK
-        if: steps.verify.outcome == 'success'
+        if: ${{ steps.verify.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ env.VARIANT == 'optimized' && 'AudioID-Android-ARM64-Optimized' || 'AudioID-Android-ARM64-Release' }}
+          name: AudioID-Android-ARM64-Release
           path: out/release/
           if-no-files-found: error
 
@@ -335,3 +396,53 @@ jobs:
           name: AudioID-Android-ARM64-Diagnostics
           path: out/diagnostics/
           if-no-files-found: warn
+
+  # A record of every manual production build on main: version, build number, SHA-256 of the APK and a link to
+  # the run. It is what the next run reads as "previous version", and what the repository front page shows
+  # under Releases. The APK itself is not attached: the repository is public, so a release asset would be too.
+  release:
+    name: Release record
+    needs: android
+    if: ${{ !cancelled() && needs.android.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.variant != 'tests' && needs.android.outputs.signing_mode == 'production' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Create the release record
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.android.outputs.version }}
+          PREV_VERSION: ${{ needs.android.outputs.prev_version }}
+          PREV_BUILD: ${{ needs.android.outputs.prev_build }}
+          APK_NAME: ${{ needs.android.outputs.apk_name }}
+          APK_SHA256: ${{ needs.android.outputs.apk_sha256 }}
+          VARIANT_NAME: ${{ inputs.variant }}
+        run: |
+          tag="v${VERSION}-b${GITHUB_RUN_NUMBER}"
+          title="AudioID ${VERSION} (збірка ${GITHUB_RUN_NUMBER})"
+          if [ "$PREV_VERSION" = "none" ]; then prev="немає"; else prev="${PREV_VERSION} (збірка ${PREV_BUILD})"; fi
+          {
+            echo "Версія **${VERSION}**, збірка **${GITHUB_RUN_NUMBER}**."
+            echo
+            echo "- Попередня: ${prev}"
+            echo "- Варіант: ${VARIANT_NAME}"
+            echo "- Коміт: ${GITHUB_SHA}"
+            echo "- SHA-256 файлу \`${APK_NAME}\`: \`${APK_SHA256}\`"
+            echo "- APK: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID} (розділ Artifacts, зберігається 90 днів)"
+            echo
+            echo "APK не додано до релізу, бо репозиторій публічний."
+          } > notes.md
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "Not main: the release ${tag} is not created (trial run). Notes would be:"
+            cat notes.md
+            echo "### Реліз ${tag} не створено: запуск не з main" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release ${tag} already exists, nothing to do."
+            exit 0
+          fi
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "$title" --notes-file notes.md --latest
+          echo "### Створено реліз ${title}" >> "$GITHUB_STEP_SUMMARY"
