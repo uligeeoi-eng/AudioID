@@ -66,7 +66,9 @@ pub const MAX_FRAMES: u32 = (1 << 20) - 1;// 20 біт кадру в блобі/
 pub const MAX_TRACK_S: f32 = 6.0 * 3600.0; pub const MIN_TRACK_S: f32 = 5.0;
 pub const MAX_POSTINGS: usize = 512;      // хеші з більшою кількістю входжень ігноруються ("стоп-лист")
 pub const MAX_SLOTS: usize = 65_535;
-pub const EVAL_INTERVAL_MS: u32 = 1000;   pub const MIN_LISTEN_MS: u32 = 3000;
+pub const ZONE_DT_EARLY: u32 = 24; pub const FAN_OUT_EARLY: usize = 3;   // лише Query, §5.1
+pub const fn eval_interval_ms(s) -> u32;  // strict 1000, balanced/sensitive 500
+pub const MIN_LISTEN_MS: u32 = 3000;
 ```
 Початкові значення піків/порогів **калібруються у Stage 1** (§5.6, §8.4) і далі заморожуються; після заморожування зміна = bump `ALGO_VERSION`.
 
@@ -119,7 +121,7 @@ impl Fingerprinter {
 ## 5. Хеші пар
 
 ### 5.1 Спарювання
-Для якоря `a=(t_a,f_a)` цілі — піки `b` із зони: `t_b − t_a ∈ [ZONE_DT_MIN, ZONE_DT_MAX]`, `|f_b − f_a| ≤ ZONE_DF`. Відібрати `fan_out` найсильніших за `mag` (ранг при рівності: менший `dt`, потім менший `f_b`). `fan_out = FAN_OUT_DB` у `Db`, `FAN_OUT_QUERY` у `Query`. Якір обробляється, коли потік досяг `t_a + ZONE_DT_MAX + NB_T` (затримка ≈ 1.74 с; хвіст дотискається у `finish`).
+Для якоря `a=(t_a,f_a)` цілі — піки `b` із зони: `t_b − t_a ∈ [ZONE_DT_MIN, ZONE_DT_MAX]`, `|f_b − f_a| ≤ ZONE_DF`. Відібрати `fan_out` найсильніших за `mag` (ранг при рівності: менший `dt`, потім менший `f_b`). `fan_out = FAN_OUT_DB` у `Db`, `FAN_OUT_QUERY` у `Query`. Якір обробляється, коли потік досяг `t_a + ZONE_DT_MAX + NB_T` (затримка ≈ 1.74 с; хвіст дотискається у `finish`). Лише в `Query` є ще **ранній прохід**: щойно досягнуто `t_a + ZONE_DT_EARLY + NB_T` (≈ 0.84 с), якір дає до `FAN_OUT_EARLY` пар із `dt ≤ ZONE_DT_EARLY`; повний прохід їх не повторює. Тому в `Query` хеші йдуть не за порядком `t`, і кільце голосів матчера впорядковує їх саме.
 
 ### 5.2 Пакування
 ```
@@ -195,9 +197,9 @@ ENTRIES: entry_count × u64 // (h24 << 36) | (slot16 << 20) | frame20 ; відс
 Матчер працює через трейт `PostingSource { fn lookup(&self, h: u32, out: &mut Vec<(u16 /*slot*/, u32 /*frame*/)>); fn slot(&self, s: u16) -> SlotInfo }`. Реалізації: **`MemIndex`** (Stage 1: відсортований `Vec<u64>` у RAM; CLI `eval` і тести — калібрування не чекає на формат файла) та **`MmapIndex`** (Stage 3, §7). Поведінка однакова (property-тест §18).
 
 ### 8.2 Вікно
-Перед кожною оцінкою видалити з кільця елементи з `t < t_now − window_frames` (`t_now = Fingerprinter::frames()` на момент оцінки) (`window_frames = window_s·SR/HOP`), зменшуючи лічильники (нульові видаляти). Це і є "ковзне вікно доказів". **Ефективний інтервал доказів = `window_s` − ≈1.74 с** (хеші з'являються із затримкою дозрівання якорів, §5.1), тому `listen.window_s ≥ 8`, і `min_span_ms` усіх пресетів (≤ 4000 мс) вміщується.
+Перед кожною оцінкою видалити з кільця елементи з `t < t_now − window_frames` (`t_now = Fingerprinter::frames()` на момент оцінки) (`window_frames = window_s·SR/HOP`), зменшуючи лічильники (нульові видаляти). Це і є "ковзне вікно доказів". **Ефективний інтервал доказів = `window_s` − ≈1.74 с** (повний набір хешів з'являється із затримкою дозрівання якорів, §5.1), тому `listen.window_s ≥ 8`, і `min_span_ms` усіх пресетів (≤ 4000 мс) вміщується.
 
-### 8.3 Оцінка (раз на `EVAL_INTERVAL_MS` *аудіо-часу*, коли `listened ≥ MIN_LISTEN_MS`)
+### 8.3 Оцінка (раз на `eval_interval_ms(sensitivity)` *аудіо-часу*, коли `listened ≥ MIN_LISTEN_MS`)
 ```
 for each slot: score(slot,o) = votes[o-1] + votes[o] + votes[o+1]   (за наявними offset-ами)
 best_per_slot = max_o score(slot,o)
@@ -249,7 +251,7 @@ impl ListenEngine {
 1. `i16→f32`; рівень (RMS дБFS) → `listen.level` (≤ 5 Гц, Rust емітить, Kotlin відкидає без UI).
 2. Детекція тиші: ≥ 2 с підряд усі |семпл| ≤ 1 LSB → `degraded += W_MIC_SILENCED` (знімати, коли звук повернувся). Кліпінг: > 1 % семплів |x| ≥ 0.99 за секунду → `W_MIC_CLIPPING`.
 3. `Fingerprinter.push` → хеші → матчер (§8.1).
-4. Кожні 1000 мс аудіо-часу (і `listened ≥ 3000`): оцінка (§8.3), емісія `listen.state` (оновлені `listened_ms`, `confidence`).
+4. Кожні `eval_interval_ms(sensitivity)` аудіо-часу (і `listened ≥ 3000`): оцінка (§8.3), емісія `listen.state` (оновлені `listened_ms`, `confidence`).
 5. **Прийнятий збіг:** repeat-guard → *придушено*: лише оновити `now_playing`; *пропущено*: надіслати `MatchAccepted` у канал потоку подій → стан `cooldown` до `now + pause_s·1000`, скинути `Fingerprinter` і матчер; повернути `MicOff` (якщо `pause_s>0`), інакше `None`.
 
 ### 9.3 `tick`

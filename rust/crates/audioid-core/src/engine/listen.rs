@@ -4,7 +4,7 @@
 //! on the returned `Directive`.
 //!
 //! `push` and `tick` must stay well under 20 ms: `push` costs one resampler pass, one FFT per
-//! 256 samples at 11 025 Hz and, once per second, one matcher evaluation.
+//! 256 samples at 11 025 Hz and, every `eval_interval_ms` of audio, one matcher evaluation.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -17,7 +17,7 @@ use crate::fp::{Fingerprinter, FpConfig, FpMode};
 use crate::index::PostingSource;
 use crate::matcher::repeat_guard::{RepeatGuard, Verdict};
 use crate::matcher::{Match, Matcher};
-use crate::params::{preset, Sensitivity, EVAL_INTERVAL_MS, HOP, MIC_RATE, MIN_LISTEN_MS, SR_FP};
+use crate::params::{eval_interval_ms, preset, Sensitivity, HOP, MIC_RATE, MIN_LISTEN_MS, SR_FP};
 use crate::util::Shared;
 
 /// `|x| >= 0.99` of full scale counts as clipped.
@@ -347,7 +347,7 @@ impl ListenEngine {
         self.listened_samples += pcm.len() as u64;
         self.eval_acc += pcm.len() as u64;
 
-        let eval_samples = MIC_RATE as u64 * EVAL_INTERVAL_MS as u64 / 1000;
+        let eval_samples = MIC_RATE as u64 * eval_interval_ms(settings.sensitivity) as u64 / 1000;
         if self.eval_acc < eval_samples {
             return Directive::None;
         }
