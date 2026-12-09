@@ -17,6 +17,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -52,12 +53,18 @@ import com.audioid.app.ui.screens.PackImportSheet
 import com.audioid.app.ui.store.AppStore
 import com.audioid.app.ui.theme.ThemeMode
 import com.audioid.app.ui.theme.Ui
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private val AUTO_STOP = listOf(0, 30, 60, 120)
 private val HISTORY_MAX = listOf(1000, 5000, 20000)
 private val PAUSES = listOf(0, 5, 10, 30, 60)
 private val SENS = listOf("strict", "balanced", "sensitive")
+
+/** Core floor and step for `memory.limit_mb` (memory.rs): the slider moves only on these values. */
+private const val MEMORY_FLOOR_MB = 256
+private const val MEMORY_STEP_MB = 64
+private const val MEMORY_DEFAULT_CEILING_MB = 1024
 
 /** Third bottom-bar slot. Every value comes from `settings.get` (ranges too); changes go through `settings.set` (debounced in the VM). */
 @Composable
@@ -96,6 +103,8 @@ fun SettingsScreen(store: AppStore, vm: SettingsViewModel) {
                 val r = s.range(SettingKeys.CONCURRENCY, 1, 4)
                 if (r.max > r.min) SliderRow(stringResource(R.string.setting_concurrency), s.int(SettingKeys.CONCURRENCY, 1), r.min, r.max, "") { vm.set(SettingKeys.CONCURRENCY, it) }
                 if (s.int(SettingKeys.CONCURRENCY, 1) > 1) Mut(stringResource(R.string.setting_concurrency_hint), Modifier.padding(bottom = 8.dp))
+                val mem = s.range(SettingKeys.MEMORY_LIMIT, 0, MEMORY_DEFAULT_CEILING_MB)
+                MemoryRow(s.int(SettingKeys.MEMORY_LIMIT, 0), mem.max) { vm.set(SettingKeys.MEMORY_LIMIT, it) }
                 SwitchRow(stringResource(R.string.setting_only_charging), s.bool(SettingKeys.ONLY_CHARGING)) { vm.set(SettingKeys.ONLY_CHARGING, it) }
                 SwitchRow(stringResource(R.string.setting_auto_dups), s.bool(SettingKeys.AUTO_DUP_SCAN, true)) { vm.set(SettingKeys.AUTO_DUP_SCAN, it) }
                 ButtonRow(stringResource(R.string.setting_find_dups), enabled = !ui.isBusy("dups"), onClick = vm::scanDuplicates)
@@ -184,6 +193,34 @@ private fun SliderRow(label: String, value: Int, min: Int, max: Int, suffix: Str
             valueRange = min.toFloat()..max.toFloat(), steps = (max - min - 1).coerceAtLeast(0),
             colors = SliderDefaults.colors(thumbColor = c.ac, activeTrackColor = c.ac, inactiveTrackColor = c.sf2),
         )
+    }
+}
+
+/** Slider positions for the memory limit: 0 = automatic, then 256 MB up to the device ceiling in 64 MB steps. */
+private fun memoryPositions(ceilingMb: Int): List<Int> =
+    listOf(0) + generateSequence(MEMORY_FLOOR_MB) { it + MEMORY_STEP_MB }.takeWhile { it <= ceilingMb }.toList()
+
+/** Memory limit for compilation (`memory.limit_mb`). The ceiling comes from `settings.get.ranges`, so it follows the device. */
+@Composable
+private fun MemoryRow(value: Int, ceilingMb: Int, onChange: (Int) -> Unit) {
+    val c = Ui.c
+    val positions = remember(ceilingMb) { memoryPositions(ceilingMb) }
+    val index = positions.indices.minBy { abs(positions[it] - value) }
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 52.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Txt(stringResource(R.string.setting_memory), Modifier.weight(1f))
+            val current = positions[index]
+            Txt(
+                if (current == 0) stringResource(R.string.setting_memory_auto) else stringResource(R.string.memory_mb_value, current),
+                weight = FontWeight.Bold,
+            )
+        }
+        if (positions.size > 1) Slider(
+            value = index.toFloat(), onValueChange = { onChange(positions[it.roundToInt()]) },
+            valueRange = 0f..(positions.size - 1).toFloat(), steps = positions.size - 2,
+            colors = SliderDefaults.colors(thumbColor = c.ac, activeTrackColor = c.ac, inactiveTrackColor = c.sf2),
+        )
+        Mut(stringResource(R.string.setting_memory_hint), Modifier.padding(bottom = 8.dp))
     }
 }
 
