@@ -2,6 +2,11 @@
 """Inspects a built APK: ABI set, ELF headers and segments, zip alignment, JNI contract, signature.
 
 Usage: tools/verify_apk.py APK --signing {unsigned,signed} [--report FILE]
+                           [--version-code N] [--cert-sha256 HEX]
+--version-code: the APK must carry exactly this versionCode (CI passes the run number, so every build is
+                newer than the previous one and installs over it).
+--cert-sha256:  the APK must be signed by this certificate (SHA-256, hex). A different key cannot update
+                the installed app, so a mismatch fails the build instead of shipping an APK that cannot update.
 Needs ANDROID_HOME, NDK_VERSION and BUILD_TOOLS_VERSION. Exit code 1 if any check fails.
 """
 
@@ -59,6 +64,8 @@ def main():
     ap.add_argument("apk", type=Path)
     ap.add_argument("--signing", choices=["unsigned", "signed"], required=True)
     ap.add_argument("--report", type=Path)
+    ap.add_argument("--version-code", type=int)
+    ap.add_argument("--cert-sha256")
     args = ap.parse_args()
 
     sdk = Path(os.environ["ANDROID_HOME"])
@@ -82,6 +89,11 @@ def main():
 
         code, badging = run(tools / "aapt2", "dump", "badging", apk)
         check("Package is readable (aapt2)", code == 0 and "name='com.audioid.app'" in badging)
+        vcode = re.search(r"versionCode='(\d+)'", badging)
+        notes.append(f"versionCode: {vcode[1] if vcode else '?'}")
+        if args.version_code is not None:
+            check(f"versionCode is {args.version_code} (newer than every earlier build)",
+                  vcode and int(vcode[1]) == args.version_code, f"found {vcode and vcode[1]}")
         min_sdk = re.search(r"^(?:sdkVersion|minSdkVersion):'(\d+)'", badging, re.M)
         target = re.search(r"^targetSdkVersion:'(\d+)'", badging, re.M)
         check("minSdk 28, targetSdk 36", min_sdk and target and (min_sdk[1], target[1]) == ("28", "36"),
@@ -153,6 +165,11 @@ def main():
     if args.signing == "signed":
         check("apksigner verify", code == 0, "" if code == 0 else out[-600:])
         check("Not signed with the Android debug certificate", "CN=Android Debug" not in out)
+        if args.cert_sha256:
+            found = re.findall(r"certificate SHA-256 digest:\s*([0-9a-fA-F]+)", out)
+            check("Signed by the production key (updates install over the previous build)",
+                  found and all(f.lower() == args.cert_sha256.strip().lower() for f in found),
+                  f"found {', '.join(found) or 'none'}")
         notes.extend(l.strip() for l in out.splitlines()
                      if re.search(r"certificate DN|certificate SHA-256|^Verified using", l) and "false" not in l)
     else:

@@ -4,16 +4,27 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      variant:
+        description: >-
+          checked = release APK plus all tests and checks (slower).
+          optimized = the same release APK without tests, lint and clippy (faster).
+          Both use the same key and the same versionCode counter, so each installs over the other.
+        type: choice
+        options: [checked, optimized]
+        default: checked
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.variant }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Pinned tool versions. Rust: rust/rust-toolchain.toml. Gradle: android/gradle/wrapper.
 env:
+  # Pushes and pull requests always run the checked variant.
+  VARIANT: ${{ inputs.variant || 'checked' }}
   JAVA_VERSION: "17"
   NDK_VERSION: "28.2.13676358"          # keep equal to `ndkVersion` in android/app/build.gradle.kts
   BUILD_TOOLS_VERSION: "35.0.0"
@@ -29,6 +40,7 @@ defaults:
 jobs:
   rust:
     name: Rust checks
+    if: ${{ inputs.variant != 'optimized' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -77,10 +89,10 @@ jobs:
   android:
     name: ARM64 release APK
     needs: rust
+    # The rust job is skipped in the optimized variant; a failed or cancelled rust job still stops the build.
+    if: ${{ !cancelled() && (needs.rust.result == 'success' || needs.rust.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    env:
-      HAS_RELEASE_KEY: ${{ secrets.AUDIOID_KEYSTORE_BASE64 != '' }}
     steps:
       # ── 1. Environment ───────────────────────────────────────────────────
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -136,8 +148,11 @@ jobs:
           } | tee out/diagnostics/tool-versions.txt
 
       # ── 3. Rust ARM64 release (stage 2 is the `rust` job) ────────────────
+      # Checked variant only: an early Rust failure is reported here, before the Android checks.
+      # The optimized variant leaves it to the Gradle build below, which compiles the same code with the same profile.
       - name: cargo ndk build (arm64-v8a, release)
         id: rust_arm64
+        if: ${{ env.VARIANT != 'optimized' }}
         working-directory: rust
         run: |
           ../tools/run-logged.sh cargo-ndk cargo ndk --platform 28 -t arm64-v8a \
@@ -149,43 +164,78 @@ jobs:
       # ── 4. Android checks ────────────────────────────────────────────────
       - name: Unit tests (JVM, Kotlin, UI logic)
         id: unit_tests
+        if: ${{ env.VARIANT != 'optimized' }}
         working-directory: android
         run: ../tools/run-logged.sh unit-tests ./gradlew :app:testDebugUnitTest -PskipRust --console=plain --continue
 
       - name: Compile instrumented tests (not executed, no ARM64 device)
         id: android_test_compile
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.VARIANT != 'optimized' }}
         working-directory: android
         run: ../tools/run-logged.sh android-test-compile ./gradlew :app:compileDebugAndroidTestKotlin -PskipRust --console=plain
 
       - name: Android Lint
         id: lint
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.VARIANT != 'optimized' }}
         working-directory: android
         run: ../tools/run-logged.sh lint ./gradlew :app:lintRelease -PskipRust --console=plain
 
       - name: Manifest permission whitelist
         id: manifest
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.VARIANT != 'optimized' }}
         working-directory: android
         run: ../tools/run-logged.sh manifest-permissions ./gradlew checkManifestPermissions -PskipRust --console=plain
 
       # ── 5. Full release build ────────────────────────────────────────────
+      # Two modes, one APK either way:
+      #  - production: the four AUDIOID_* secrets are set. Same key in every build, so an update installs
+      #    over the previous version.
+      #  - test: no secrets yet. A throw-away key is generated for this run only. The APK installs, but
+      #    the next build has a different key, so it cannot update this one (uninstall first).
       - name: Prepare release signing key
-        if: env.HAS_RELEASE_KEY == 'true'
+        id: signing_key
         env:
           KEYSTORE_BASE64: ${{ secrets.AUDIOID_KEYSTORE_BASE64 }}
-        run: printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          KEYSTORE_PASSWORD: ${{ secrets.AUDIOID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.AUDIOID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.AUDIOID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64$KEYSTORE_PASSWORD$KEY_ALIAS$KEY_PASSWORD" ]; then
+            mode=test
+            pass="$(openssl rand -hex 16)"
+            echo "::add-mask::$pass"
+            keytool -genkeypair -keystore "$RUNNER_TEMP/release.keystore" -storepass "$pass" -keypass "$pass" \
+              -alias test -keyalg RSA -keysize 3072 -validity 365 -dname "CN=AudioID CI TEST ONLY, O=Not a production key"
+            # Passwords go to a 600 file, never to GITHUB_ENV (env values can end up in the public log).
+            umask 077
+            printf 'AUDIOID_KEYSTORE_PASSWORD=%s\nAUDIOID_KEY_ALIAS=test\nAUDIOID_KEY_PASSWORD=%s\n' "$pass" "$pass" > "$RUNNER_TEMP/test-signing.env"
+            echo "::warning title=Test signing::No AUDIOID_* signing secrets. The APK is signed with a throw-away key and cannot update earlier builds."
+          else
+            mode=production
+            for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+              if [ -z "${!name}" ]; then
+                echo "::error title=Signing secret missing::AUDIOID_${name} is not set, but the other signing secrets are. Set all four AUDIOID_* secrets or none."
+                exit 1
+              fi
+            done
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          fi
+          {
+            echo "SIGNING_MODE=$mode"
+            echo "AUDIOID_KEYSTORE_FILE=$RUNNER_TEMP/release.keystore"
+          } >> "$GITHUB_ENV"
 
       - name: gradlew clean + :app:assembleRelease
         id: assemble
         working-directory: android
         env:
-          AUDIOID_KEYSTORE_FILE: ${{ env.HAS_RELEASE_KEY == 'true' && format('{0}/release.keystore', runner.temp) || '' }}
           AUDIOID_KEYSTORE_PASSWORD: ${{ secrets.AUDIOID_KEYSTORE_PASSWORD }}
           AUDIOID_KEY_ALIAS: ${{ secrets.AUDIOID_KEY_ALIAS }}
           AUDIOID_KEY_PASSWORD: ${{ secrets.AUDIOID_KEY_PASSWORD }}
         run: |
+          if [ "$SIGNING_MODE" = "test" ]; then
+            set -a; . "$RUNNER_TEMP/test-signing.env"; set +a
+          fi
           ../tools/run-logged.sh gradle-clean ./gradlew clean --console=plain
           ../tools/run-logged.sh assemble-release ./gradlew :app:assembleRelease --console=plain
           test -s app/src/main/jniLibs/arm64-v8a/libaudioid_jni.so
@@ -199,14 +249,21 @@ jobs:
       - name: Verify APK
         id: verify
         run: |
-          signing=unsigned; suffix=-unsigned
-          if [ "$HAS_RELEASE_KEY" = "true" ]; then signing=signed; suffix=""; fi
+          # Exactly one APK: a single ABI (arm64-v8a) and no split/test copies.
           mapfile -t apks < <(find android/app/build/outputs/apk/release -name '*.apk')
           test "${#apks[@]}" -eq 1
           version="$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' android/app/build.gradle.kts)"
-          apk="out/release/AudioID-${version}-arm64-v8a-release${suffix}.apk"
+          kind=release; if [ "$VARIANT" = "optimized" ]; then kind=optimized; fi
+          suffix=""
+          if [ "$SIGNING_MODE" = "test" ]; then suffix="-TEST-SIGNED-no-update"; fi
+          apk="out/release/AudioID-${version}-arm64-v8a-${kind}${suffix}.apk"
           cp "${apks[0]}" "$apk"
-          python3 tools/verify_apk.py "$apk" --signing "$signing" --report out/release/apk-verification.md
+          # An update installs only if the APK is newer (versionCode = run number) and signed by the same key.
+          checks=(--version-code "$GITHUB_RUN_NUMBER")
+          if [ "$SIGNING_MODE" = "production" ]; then
+            checks+=(--cert-sha256 "$(tr -d '[:space:]' < tools/release-cert.sha256)")
+          fi
+          python3 tools/verify_apk.py "$apk" --signing signed --report out/release/apk-verification.md "${checks[@]}"
 
       - name: Unstripped Rust symbols for ndk-stack
         id: symbols
@@ -224,25 +281,6 @@ jobs:
           fi
           echo "::notice title=Rust symbols::code of the unstripped library is identical to the one in the APK"
 
-      # Without a production key the release APK cannot be installed. This second copy goes through the
-      # same Gradle signing config with a throw-away key, only so that it can be tried on a phone.
-      - name: Installable TEST-signed copy (throw-away key)
-        id: test_signed
-        if: env.HAS_RELEASE_KEY != 'true'
-        working-directory: android
-        run: |
-          pass="$(openssl rand -hex 16)"
-          echo "::add-mask::$pass"
-          keytool -genkeypair -keystore "$RUNNER_TEMP/test.keystore" -storepass "$pass" -keypass "$pass" \
-            -alias test -keyalg RSA -keysize 3072 -validity 365 -dname "CN=AudioID CI TEST ONLY, O=Not a production key"
-          AUDIOID_KEYSTORE_FILE="$RUNNER_TEMP/test.keystore" AUDIOID_KEYSTORE_PASSWORD="$pass" \
-          AUDIOID_KEY_ALIAS=test AUDIOID_KEY_PASSWORD="$pass" \
-            ../tools/run-logged.sh assemble-test-signed ./gradlew :app:assembleRelease --console=plain
-          mkdir -p ../out/test-signed
-          apk=../out/test-signed/AudioID-arm64-v8a-TEST-SIGNED-not-for-production.apk
-          cp app/build/outputs/apk/release/app-release.apk "$apk"
-          python3 ../tools/verify_apk.py "$apk" --signing signed --report ../out/test-signed/apk-verification.md
-
       # ── 7. Results ───────────────────────────────────────────────────────
       - name: Build report and diagnostics
         if: always()
@@ -257,11 +295,13 @@ jobs:
             echo
             echo "- Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
             echo "- Commit: ${GITHUB_SHA} (${GITHUB_REF_NAME})"
-            if [ "$HAS_RELEASE_KEY" = "true" ]; then
-              echo "- Signing: release key from repository secrets"
+            echo "- Variant: ${VARIANT} ($([ "$VARIANT" = optimized ] && echo 'tests, lint and clippy skipped' || echo 'all tests and checks'))"
+            if [ "$SIGNING_MODE" = "production" ]; then
+              echo "- Signing: production key from repository secrets (updates install over the previous build)"
             else
-              echo "- Signing: **no release key configured**, the release APK is UNSIGNED"
+              echo "- Signing: **TEST key, generated for this run**. Not for updates: uninstall the app before installing."
             fi
+            echo "- versionCode: ${GITHUB_RUN_NUMBER} (run number, increases with every build)"
             echo
             echo '```'; cat out/diagnostics/tool-versions.txt 2>/dev/null; echo '```'
             echo
@@ -278,22 +318,14 @@ jobs:
           cp android/app/build/outputs/mapping/release/mapping.txt out/diagnostics/ 2>/dev/null || true
           cp -r android/app/build/reports out/diagnostics/ 2>/dev/null || true
           cp -r android/app/build/test-results out/diagnostics/ 2>/dev/null || true
-          rm -f "$RUNNER_TEMP/release.keystore" "$RUNNER_TEMP/test.keystore"
+          rm -f "$RUNNER_TEMP/release.keystore"
 
       - name: Upload release APK
         if: steps.verify.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: AudioID-Android-ARM64-Release
+          name: ${{ env.VARIANT == 'optimized' && 'AudioID-Android-ARM64-Optimized' || 'AudioID-Android-ARM64-Release' }}
           path: out/release/
-          if-no-files-found: error
-
-      - name: Upload TEST-signed APK
-        if: steps.test_signed.outcome == 'success'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: AudioID-Android-ARM64-TestSigned
-          path: out/test-signed/
           if-no-files-found: error
 
       - name: Upload diagnostics
