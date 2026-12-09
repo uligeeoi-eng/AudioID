@@ -10,6 +10,7 @@ use serde_json::{json, Map, Value};
 use crate::db::Db;
 use crate::engine::listen::ListenSettings;
 use crate::error::{ApiError, ErrorCode, Result};
+use crate::memory;
 use crate::params::Sensitivity;
 use crate::util::Shared;
 
@@ -77,6 +78,14 @@ const DEFS: &[(&str, Kind)] = &[
             max: 4,
         },
     ),
+    (
+        MEMORY_KEY,
+        Kind::Int {
+            def: 0,
+            min: 0,
+            max: 65_536,
+        },
+    ),
     ("compile.only_charging", Kind::Bool(false)),
     ("compile.auto_dup_scan", Kind::Bool(true)),
     ("notify.on_recognition", Kind::Bool(true)),
@@ -98,9 +107,13 @@ const DEFS: &[(&str, Kind)] = &[
     ),
 ];
 
+/// Memory limit for compilation in MB; 0 = automatic. Its range depends on the device (memory.rs).
+pub const MEMORY_KEY: &str = "memory.limit_mb";
+
 pub struct SettingsStore {
     values: Mutex<BTreeMap<String, Value>>,
     low_ram: bool,
+    ram_mb: u64,
     listen: Arc<Shared<ListenSettings>>,
 }
 
@@ -123,6 +136,18 @@ impl SettingsStore {
         let bad =
             |what: &str| ApiError::new(ErrorCode::BadRequest, format!("setting {key}: {what}"));
         let kind = def_of(key).ok_or_else(|| bad("unknown key"))?;
+        if key == MEMORY_KEY {
+            let n = v
+                .as_i64()
+                .or_else(|| v.as_f64().filter(|f| f.fract() == 0.0).map(|f| f as i64))
+                .ok_or_else(|| bad("expected an integer"))?;
+            let stored = if n <= 0 {
+                0
+            } else {
+                memory::effective_mb(n, self.ram_mb) as i64
+            };
+            return Ok(json!(stored));
+        }
         match self.effective(kind) {
             Kind::Int { min, max, .. } => {
                 let n = v
@@ -152,6 +177,11 @@ impl SettingsStore {
 
     /// Loads stored values; unknown keys and invalid values fall back to defaults (never an error).
     pub fn load(db: &Db, low_ram: bool) -> Result<Self> {
+        Self::load_for(db, low_ram, 0)
+    }
+
+    /// Like `load`, with the device RAM in MB (0 = unknown) that bounds the memory limit.
+    pub fn load_for(db: &Db, low_ram: bool, ram_mb: u64) -> Result<Self> {
         let stored: Vec<(String, String)> = db.read(|c| {
             let mut st = c.prepare("SELECT key, value FROM settings")?;
             let rows =
@@ -165,6 +195,7 @@ impl SettingsStore {
         let store = Self {
             values: Mutex::new(BTreeMap::new()),
             low_ram,
+            ram_mb,
             listen: Arc::new(Shared::new(ListenSettings::default())),
         };
         let mut map = BTreeMap::new();
@@ -186,7 +217,7 @@ impl SettingsStore {
 
     /// Re-reads everything from the database (after a restore).
     pub fn reload(&self, db: &Db) -> Result<()> {
-        let fresh = Self::load(db, self.low_ram)?;
+        let fresh = Self::load_for(db, self.low_ram, self.ram_mb)?;
         *self.values.lock() = fresh.values.lock().clone();
         self.publish_listen();
         Ok(())
@@ -214,11 +245,21 @@ impl SettingsStore {
     pub fn ranges(&self) -> Value {
         let mut m = Map::new();
         for (k, kind) in DEFS {
-            if let Kind::Int { min, max, .. } = self.effective(*kind) {
+            if *k == MEMORY_KEY {
+                m.insert(
+                    k.to_string(),
+                    json!({ "min": 0, "max": memory::ceiling_mb(self.ram_mb) }),
+                );
+            } else if let Kind::Int { min, max, .. } = self.effective(*kind) {
                 m.insert(k.to_string(), json!({ "min": min, "max": max }));
             }
         }
         Value::Object(m)
+    }
+
+    /// Compilation memory limit in MB, already clamped to this device (0 in the setting = automatic).
+    pub fn memory_limit_mb(&self) -> u64 {
+        memory::effective_mb(self.int(MEMORY_KEY), self.ram_mb)
     }
 
     /// `settings.get` payload.
@@ -309,7 +350,8 @@ mod tests {
         assert_eq!(v["history.max_rows"], 5000);
         assert_eq!(v["ui.theme"], "system");
         assert_eq!(v["compile.auto_dup_scan"], true);
-        assert_eq!(v.as_object().unwrap().len(), 14);
+        assert_eq!(v.as_object().unwrap().len(), 15);
+        assert_eq!(v["memory.limit_mb"], 0, "automatic by default");
     }
 
     #[test]
@@ -390,5 +432,21 @@ mod tests {
         for k in ["values", "defaults", "ranges"] {
             assert!(p.get(k).is_some());
         }
+    }
+
+    #[test]
+    fn memory_limit_is_clamped_to_the_device_and_zero_means_automatic() {
+        let (_d, db) = test_db();
+        let s = SettingsStore::load_for(&db, false, 4096).unwrap();
+        assert_eq!(s.ranges()[MEMORY_KEY]["max"], 2048);
+        assert_eq!(s.memory_limit_mb(), memory::auto_mb(4096));
+        let out = s.set(&db, &patch(json!({ MEMORY_KEY: 9999 }))).unwrap();
+        assert_eq!(out[MEMORY_KEY], 2048);
+        assert_eq!(s.memory_limit_mb(), 2048);
+        let out = s.set(&db, &patch(json!({ MEMORY_KEY: 0 }))).unwrap();
+        assert_eq!(out[MEMORY_KEY], 0);
+        assert_eq!(s.memory_limit_mb(), memory::auto_mb(4096));
+        let small = SettingsStore::load_for(&db, false, 1024).unwrap();
+        assert_eq!(small.ranges()[MEMORY_KEY]["max"], 512);
     }
 }

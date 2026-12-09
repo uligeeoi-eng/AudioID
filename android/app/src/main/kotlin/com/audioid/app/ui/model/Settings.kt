@@ -12,6 +12,7 @@ object SettingKeys {
     const val ENERGY_GATE = "listen.energy_gate"
     const val AUTO_STOP_MIN = "listen.auto_stop_min"
     const val CONCURRENCY = "compile.concurrency"
+    const val MEMORY_LIMIT = "memory.limit_mb"
     const val ONLY_CHARGING = "compile.only_charging"
     const val AUTO_DUP_SCAN = "compile.auto_dup_scan"
     const val NOTIFY_RECOGNITION = "notify.on_recognition"

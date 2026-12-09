@@ -5,6 +5,10 @@
 //! `hash24 = (f_a << 15) | (f_b << 6) | dt`, stored as `Hash { h, t: t_a }`.
 //! An anchor is processed once the stream has reached `t_a + ZONE_DT_MAX + PEAK_NB_T`
 //! (delay ≈ 1.74 s); the tail is flushed by `flush()`.
+//!
+//! With [`Pairer::with_early_pass`] (microphone queries) each anchor is also paired once with the
+//! short zone `dt <= max_dt`, as soon as that zone is complete. The later full pass does not repeat
+//! those pairs. Hashes are then no longer emitted in `t` order.
 
 use std::collections::VecDeque;
 
@@ -15,6 +19,10 @@ pub struct Pairer {
     fan_out: usize,
     /// Peaks in non-decreasing `t` order; the front is the next anchor.
     peaks: VecDeque<Peak>,
+    /// `(max_dt, fan_out)` of the early pass.
+    early: Option<(u32, usize)>,
+    /// How many peaks at the front of `peaks` already had their early pass.
+    early_done: usize,
     /// `(mag, dt, f_b)` of the targets of the current anchor.
     scratch: Vec<(f32, u32, u16)>,
 }
@@ -38,12 +46,21 @@ impl Pairer {
         Self {
             fan_out,
             peaks: VecDeque::new(),
+            early: None,
+            early_done: 0,
             scratch: Vec::new(),
         }
     }
 
+    /// Adds the early pass: up to `fan_out` pairs per anchor with `dt <= max_dt`.
+    pub fn with_early_pass(mut self, max_dt: u32, fan_out: usize) -> Self {
+        self.early = Some((max_dt, fan_out));
+        self
+    }
+
     pub fn reset(&mut self) {
         self.peaks.clear();
+        self.early_done = 0;
         self.scratch.clear();
     }
 
@@ -54,6 +71,7 @@ impl Pairer {
 
     /// Emits hashes of all anchors that are ready at stream position `newest_frame`.
     pub fn drain_ready(&mut self, newest_frame: u64, out: &mut Vec<Hash>) {
+        self.pair_early(newest_frame, out);
         let lag = (ZONE_DT_MAX + PEAK_NB_T as u32) as u64;
         while let Some(a) = self.peaks.front() {
             if a.t as u64 + lag > newest_frame {
@@ -65,25 +83,41 @@ impl Pairer {
 
     /// End of stream: every remaining anchor is paired with what is available.
     pub fn flush(&mut self, out: &mut Vec<Hash>) {
+        self.pair_early(u64::MAX, out);
         while !self.peaks.is_empty() {
             self.pair_front(out);
         }
     }
 
-    fn pair_front(&mut self, out: &mut Vec<Hash>) {
-        let Some(a) = self.peaks.pop_front() else {
+    fn pair_early(&mut self, newest_frame: u64, out: &mut Vec<Hash>) {
+        let Some((max_dt, fan_out)) = self.early else {
             return;
         };
+        let lag = (max_dt + PEAK_NB_T as u32) as u64;
+        while let Some(&a) = self.peaks.get(self.early_done) {
+            if (a.t as u64).saturating_add(lag) > newest_frame {
+                break;
+            }
+            self.early_done += 1;
+            self.rank_targets(a, self.early_done, max_dt);
+            for &(_, dt, f_b) in self.scratch.iter().take(fan_out) {
+                out.push(Hash {
+                    h: pack_hash(a.f, f_b, dt),
+                    t: a.t,
+                });
+            }
+        }
+    }
+
+    /// Fills `scratch` with the targets of `a` among `peaks[from..]`, strongest first.
+    fn rank_targets(&mut self, a: Peak, from: usize, max_dt: u32) {
         self.scratch.clear();
-        for b in self.peaks.iter() {
+        for b in self.peaks.range(from..) {
             let dt = b.t.saturating_sub(a.t);
-            if dt > ZONE_DT_MAX {
+            if dt > max_dt {
                 break; // peaks are time-ordered
             }
-            if dt < ZONE_DT_MIN {
-                continue;
-            }
-            if (b.f as i32 - a.f as i32).abs() > ZONE_DF {
+            if dt < ZONE_DT_MIN || (b.f as i32 - a.f as i32).abs() > ZONE_DF {
                 continue;
             }
             self.scratch.push((b.mag, dt, b.f));
@@ -91,7 +125,24 @@ impl Pairer {
         // Strongest first; ties: smaller dt, then smaller f_b.
         self.scratch
             .sort_by(|x, y| y.0.total_cmp(&x.0).then(x.1.cmp(&y.1)).then(x.2.cmp(&y.2)));
+    }
+
+    fn pair_front(&mut self, out: &mut Vec<Hash>) {
+        let Some(a) = self.peaks.pop_front() else {
+            return;
+        };
+        // The early pass has already sent the strongest `sent` targets of the short zone.
+        let (early_dt, mut sent) = match self.early {
+            Some((dt, n)) if self.early_done > 0 => (dt, n),
+            _ => (0, 0),
+        };
+        self.early_done = self.early_done.saturating_sub(1);
+        self.rank_targets(a, 0, ZONE_DT_MAX);
         for &(_, dt, f_b) in self.scratch.iter().take(self.fan_out) {
+            if sent > 0 && dt <= early_dt {
+                sent -= 1;
+                continue;
+            }
             out.push(Hash {
                 h: pack_hash(a.f, f_b, dt),
                 t: a.t,
@@ -192,5 +243,29 @@ mod tests {
         p.pair_front(&mut out);
         assert_eq!(out.len(), 3);
         assert!(out.iter().all(|h| h.t == 0));
+    }
+
+    #[test]
+    fn early_pass_emits_short_pairs_sooner_and_never_twice() {
+        let mut p = Pairer::new(3).with_early_pass(24, 1);
+        p.add(&[
+            pk(0, 100, 1.0),
+            pk(10, 101, 5.0), // short zone, strongest there
+            pk(20, 102, 4.0), // short zone
+            pk(50, 103, 9.0), // only in the full zone
+        ]);
+        let of_first = |v: &[Hash]| -> Vec<u32> {
+            v.iter()
+                .filter(|h| h.t == 0)
+                .map(|h| unpack_hash(h.h).2)
+                .collect()
+        };
+        let mut out = Vec::new();
+        p.drain_ready(24 + PEAK_NB_T as u64 - 1, &mut out);
+        assert!(of_first(&out).is_empty(), "short zone not complete yet");
+        p.drain_ready(24 + PEAK_NB_T as u64, &mut out);
+        assert_eq!(of_first(&out), vec![10]);
+        p.drain_ready((ZONE_DT_MAX + PEAK_NB_T as u32) as u64, &mut out);
+        assert_eq!(of_first(&out), vec![10, 50, 20]);
     }
 }

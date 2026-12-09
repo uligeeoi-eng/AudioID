@@ -6,7 +6,8 @@
 
 pub mod repeat_guard;
 
-use std::collections::{HashMap, VecDeque};
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
 use std::sync::Arc;
 
 use crate::dsp::Hash;
@@ -45,8 +46,9 @@ pub struct Matcher {
     preset: Preset,
     window_frames: u32,
     votes: HashMap<(u16, i64), u32>,
-    /// `(t, slot, offset)` in non-decreasing `t`; lets the window expire old votes in order.
-    ring: VecDeque<(u32, u16, i64)>,
+    /// `(t, slot, offset)`, oldest `t` on top: the early pairing pass delivers hashes out of
+    /// order, and the window must still expire exactly the old votes.
+    ring: BinaryHeap<Reverse<(u32, u16, i64)>>,
     scratch: Vec<(u16, u32)>,
     confirm_count: u32,
     last_candidate: Option<(i64, i64)>,
@@ -61,7 +63,7 @@ impl Matcher {
             preset,
             window_frames,
             votes: HashMap::new(),
-            ring: VecDeque::new(),
+            ring: BinaryHeap::new(),
             scratch: Vec::new(),
             confirm_count: 0,
             last_candidate: None,
@@ -100,7 +102,7 @@ impl Matcher {
         self.info
     }
 
-    /// Hashes must arrive in non-decreasing `t` (the pairer guarantees it).
+    /// Hashes may arrive in any `t` order.
     pub fn add_hashes(&mut self, hashes: &[Hash]) {
         for h in hashes {
             self.scratch.clear();
@@ -108,18 +110,18 @@ impl Matcher {
             for &(slot, frame) in &self.scratch {
                 let offset = frame as i64 - h.t as i64;
                 *self.votes.entry((slot, offset)).or_insert(0) += 1;
-                self.ring.push_back((h.t, slot, offset));
+                self.ring.push(Reverse((h.t, slot, offset)));
             }
         }
     }
 
     fn expire(&mut self, t_now: u32) {
         let start = t_now.saturating_sub(self.window_frames);
-        while let Some(&(t, slot, offset)) = self.ring.front() {
+        while let Some(&Reverse((t, slot, offset))) = self.ring.peek() {
             if t >= start {
                 break;
             }
-            self.ring.pop_front();
+            self.ring.pop();
             let key = (slot, offset);
             let gone = match self.votes.get_mut(&key) {
                 Some(v) => {
@@ -187,7 +189,7 @@ impl Matcher {
         // Time spread of the winning votes.
         let (mut t_min, mut t_max) = (u32::MAX, 0u32);
         let mut seconds: Vec<u32> = Vec::new();
-        for &(t, slot, offset) in &self.ring {
+        for &Reverse((t, slot, offset)) in &self.ring {
             if slot == t1_slot && (offset - o1).abs() <= 1 {
                 t_min = t_min.min(t);
                 t_max = t_max.max(t);
@@ -390,5 +392,20 @@ mod tests {
         assert_eq!(m.evaluate(100), None);
         m.add_hashes(&[Hash { h: 1, t: 1 }]);
         assert_eq!(m.evaluate(100), None);
+    }
+
+    #[test]
+    fn an_old_vote_added_late_still_expires() {
+        let f = fixture();
+        let mut m = matcher(f.tracks.clone(), Sensitivity::Balanced);
+        let (hashes, _) = query_hashes(clip(&f.signals[0], 0.0, 12.0));
+        let old: Vec<Hash> = hashes.iter().copied().filter(|h| h.t < 100).collect();
+        let new: Vec<Hash> = hashes.iter().copied().filter(|h| h.t >= 300).collect();
+        m.add_hashes(&new);
+        m.add_hashes(&old); // arrives after newer hashes
+        assert!(m.ring.iter().any(|&Reverse((t, _, _))| t < 100));
+        m.expire(200 + WINDOW);
+        assert!(!m.ring.is_empty());
+        assert!(m.ring.iter().all(|&Reverse((t, _, _))| t >= 200));
     }
 }

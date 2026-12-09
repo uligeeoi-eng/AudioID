@@ -1,5 +1,6 @@
 //! `Fingerprinter` — the one pipeline used for DB tracks and for microphone queries (02 §3).
-//! `Db` and `Query` differ only in the input rate, the pairing fan-out and the energy gate.
+//! `Db` and `Query` differ only in the input rate, the pairing fan-out, the early pairing pass
+//! (`Query` only) and the energy gate.
 
 pub mod blob;
 
@@ -8,7 +9,7 @@ use crate::dsp::pairing::Pairer;
 use crate::dsp::peaks::PeakDetector;
 use crate::dsp::{Hash, Peak};
 use crate::error::Result;
-use crate::params::{FAN_OUT_DB, FAN_OUT_QUERY};
+use crate::params::{FAN_OUT_DB, FAN_OUT_EARLY, FAN_OUT_QUERY, ZONE_DT_EARLY};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FpMode {
@@ -47,10 +48,14 @@ impl Fingerprinter {
             FpMode::Db => (true, FAN_OUT_DB),
             FpMode::Query => (cfg.energy_gate, FAN_OUT_QUERY),
         };
+        let pairer = match cfg.mode {
+            FpMode::Db => Pairer::new(fan_out),
+            FpMode::Query => Pairer::new(fan_out).with_early_pass(ZONE_DT_EARLY, FAN_OUT_EARLY),
+        };
         Ok(Self {
             frontend: Frontend::new(cfg.src_rate, gate)?,
             detector: PeakDetector::new(),
-            pairer: Pairer::new(fan_out),
+            pairer,
             scratch: Vec::new(),
             peaks_total: 0,
             finished: false,

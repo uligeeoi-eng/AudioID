@@ -170,7 +170,7 @@ data class AppState(
 Групи (значення, межі й дефолти беруться з `settings.get` → `ranges/defaults`; зміна → `settings.set{patch}` з дебаунсом 300 мс; фактичні значення з відповіді замінюють показані):
 Подія `settings.changed{values}` оновлює `state.settings.values` і одразу застосовує `ui.theme`.
 - **Слухання:** `listen.window_s` (слайдер 8–60 с, підпис "Вікно аналізу"), `listen.pause_s` (степер + пресети 0/5/10/30/60 с; 0–600), `listen.sensitivity` (сегмент "Строго / Збалансовано / Чутливо" з поясненням під ним), `listen.repeat_guard` (перемикач), `listen.auto_stop_min` (0 = вимкнено), `listen.energy_gate`.
-- **Компіляція:** `compile.concurrency` (1–4, попередження "Більше потоків — вище нагрівання та витрата батареї"), `compile.only_charging`, `compile.auto_dup_scan`.
+- **Компіляція:** `compile.concurrency` (1–4, попередження "Більше потоків — вище нагрівання та витрата батареї"), `memory.limit_mb` (слайдер «Пам'ять для компіляції»: 0 = «Авто», далі 256 МБ…межа з `ranges` з кроком 64 МБ; підказка "один потік ≈ 40 МБ"), `compile.only_charging`, `compile.auto_dup_scan`.
 - **Сповіщення:** `notify.on_recognition`, `notify.on_compile_done`; посилання "Налаштування сповіщень системи" (`app.open_system_settings{notifications}`).
 - **Вигляд:** `ui.theme`.
 - **Дані:** `history.max_rows`; **Резервна копія** → "Створити" (`backup.export`) / "Відновити" (діалог-попередження "Поточні дані буде замінено. Спершу зупиніть слухання і чергу" → `backup.import`); результат: "Відновлено {tracks} треків; файлів без доступу: {sources_missing}".

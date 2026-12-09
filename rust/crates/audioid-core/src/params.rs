@@ -32,6 +32,10 @@ pub const ZONE_DT_MAX: u32 = 63;
 pub const ZONE_DF: i32 = 100;
 pub const FAN_OUT_DB: usize = 3;
 pub const FAN_OUT_QUERY: usize = 6;
+/// Query only: targets inside this short zone are looked up early, ≈ 0.84 s after the anchor
+/// instead of ≈ 1.74 s. Database fingerprints do not use it.
+pub const ZONE_DT_EARLY: u32 = 24;
+pub const FAN_OUT_EARLY: usize = 3;
 
 pub const GATE_DBFS: f32 = -65.0;
 
@@ -45,7 +49,6 @@ pub const MIN_ENTRIES: usize = 50;
 pub const MAX_POSTINGS: usize = 512;
 pub const MAX_SLOTS: usize = 65_535;
 
-pub const EVAL_INTERVAL_MS: u32 = 1000;
 pub const MIN_LISTEN_MS: u32 = 3000;
 
 /// Frames → milliseconds (`frame * HOP / SR_FP`).
@@ -76,6 +79,15 @@ impl Sensitivity {
             "sensitive" => Some(Self::Sensitive),
             _ => None,
         }
+    }
+}
+
+/// How often the matcher is evaluated, in ms of audio. `strict` keeps the longer interval so that
+/// its confirmations stay a full second apart.
+pub const fn eval_interval_ms(s: Sensitivity) -> u32 {
+    match s {
+        Sensitivity::Strict => 1000,
+        Sensitivity::Balanced | Sensitivity::Sensitive => 500,
     }
 }
 

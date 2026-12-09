@@ -280,6 +280,10 @@
     <string name="setting_auto_stop">Автозупинка</string>
     <string name="setting_concurrency">Потоки</string>
     <string name="setting_concurrency_hint">Більше потоків — вище нагрівання та витрата батареї</string>
+    <string name="setting_memory">Пам’ять для компіляції</string>
+    <string name="setting_memory_auto">Авто</string>
+    <string name="setting_memory_hint">Ліміт обмежує кількість потоків: один потік ≈ 40 МБ. «Авто» — чверть пам’яті пристрою, до 1024 МБ.</string>
+    <string name="memory_mb_value">%1$d МБ</string>
     <string name="setting_energy_gate">Пропускати тишу</string>
     <string name="setting_find_dups">Знайти дублікати зараз</string>
     <string name="setting_history_max">Історія: макс. записів</string>

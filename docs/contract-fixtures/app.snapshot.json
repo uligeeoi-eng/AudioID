@@ -19,6 +19,7 @@
             "listen.repeat_min_gap_s": 15,
             "listen.energy_gate": true,
             "listen.auto_stop_min": 0,
+            "memory.limit_mb": 0,
             "compile.concurrency": 1,
             "compile.only_charging": false,
             "compile.auto_dup_scan": true,
@@ -35,6 +36,7 @@
             "listen.repeat_min_gap_s": 15,
             "listen.energy_gate": true,
             "listen.auto_stop_min": 0,
+            "memory.limit_mb": 0,
             "compile.concurrency": 1,
             "compile.only_charging": false,
             "compile.auto_dup_scan": true,
@@ -63,6 +65,10 @@
             "compile.concurrency": {
               "min": 1,
               "max": 4
+            },
+            "memory.limit_mb": {
+              "min": 0,
+              "max": 1024
             },
             "history.max_rows": {
               "min": 100,

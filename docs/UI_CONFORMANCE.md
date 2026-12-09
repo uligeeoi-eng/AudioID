@@ -36,4 +36,5 @@
 | 01 §6.2 таблиця для ширини ≥ 720 dp (планшет) | ❌ | лише телефонний макет |
 | 01 §11 debug-панель «емулювати подію» | ❌ | є хук `FakeCoreApi.emit(...)` |
 | 01 §12 Compose UI-тести, скріншот-тести | ❌ | потрібен Android SDK/емулятор |
+| 01 §6.6 слайдер `memory.limit_mb` (0 = авто, 256…межа з `ranges`, крок 64 МБ, підпис і підказка) | 🟡 | `screens/settings/SettingsScreen.kt` (`MemoryRow`), `model/Settings.kt` |
 | `CoreApiImpl`, JNI, SAF, сервіс, сповіщення | ❌ | це 02/03 |
