@@ -44,8 +44,8 @@ Actions → **Android ARM64** → **Run workflow** → оберіть `variant` 
 
 | Artifact | Що всередині |
 |---|---|
-| `AudioID-Android-ARM64-Release` | один APK `AudioID-<версія>-b<збірка>-arm64-v8a.apk`, звіт збірки, перевірка APK, SHA-256 |
-| `AudioID-Android-ARM64-Diagnostics` | unstripped `.so`, R8 mapping, логи, звіти тестів і Lint |
+| `AudioID.apk` | сам підписаний APK, без zip (так само називається файл у релізі) |
+| `AudioID-Android-ARM64-Diagnostics` | звіт збірки, перевірка APK, SHA256SUMS (з версією в імені файлу), unstripped `.so`, R8 mapping, логи, звіти тестів і Lint |
 
 Підпис — секрети Settings → Secrets and variables → Actions: `AUDIOID_KEYSTORE_BASE64` (файл ключа в base64),
 `AUDIOID_KEYSTORE_PASSWORD`, `AUDIOID_KEY_ALIAS`, `AUDIOID_KEY_PASSWORD`. Без них CI підписує одноразовим ключем, а файл
