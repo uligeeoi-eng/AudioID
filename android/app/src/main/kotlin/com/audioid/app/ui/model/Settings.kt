@@ -9,6 +9,7 @@ object SettingKeys {
     const val PAUSE_S = "listen.pause_s"
     const val SENSITIVITY = "listen.sensitivity"
     const val REPEAT_GUARD = "listen.repeat_guard"
+    const val REPEAT_MIN_GAP_S = "listen.repeat_min_gap_s"
     const val ENERGY_GATE = "listen.energy_gate"
     const val AUTO_STOP_MIN = "listen.auto_stop_min"
     const val CONCURRENCY = "compile.concurrency"

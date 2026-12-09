@@ -50,7 +50,7 @@ fun AudioSnackbars(store: AppStore, modifier: Modifier = Modifier) {
         SnackbarHost(host) { data ->
             Snackbar(
                 data, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                shape = com.audioid.app.ui.theme.AudioShapes.control, containerColor = c.tx, contentColor = c.bg, actionColor = c.ac,
+                shape = com.audioid.app.ui.theme.AudioShapes.control, containerColor = c.tx, contentColor = c.on, actionColor = c.on,
             )
         }
     }

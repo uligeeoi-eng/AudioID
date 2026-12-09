@@ -287,7 +287,7 @@ CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);   -- знач
 | `listen.pause_s` | int | 5 | 0–600 | Пауза після розпізнавання (мікрофон закрито) |
 | `listen.sensitivity` | enum | `balanced` | `strict`/`balanced`/`sensitive` | Пресет порогів матчера |
 | `listen.repeat_guard` | bool | true | | Не повторювати сповіщення, поки той самий трек звучить |
-| `listen.repeat_min_gap_s` | int | 15 | 5–120 | Мінімальний інтервал для нового спрацювання того самого треку (**без UI**, лише налаштування/тести) |
+| `listen.repeat_min_gap_s` | int | 15 | 5–120 | Мінімальний інтервал для нового спрацювання того самого треку (UI: слайдер у «Налаштування → Слухання», крок 5 с, видно лише коли ввімкнено `listen.repeat_guard`) |
 | `listen.energy_gate` | bool | true | | Не обробляти кадри тиші |
 | `listen.auto_stop_min` | int | 0 | 0–1440 | 0 = слухати безкінечно; інакше авто-стоп |
 | `memory.limit_mb` | int | 0 | 0 або 256…½ RAM пристрою | Ліміт пам'яті для компіляції, МБ; 0 = авто (¼ RAM, 256–1024 МБ). Верхня межа рахується від RAM пристрою (`memory.rs`), не від константи |

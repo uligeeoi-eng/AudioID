@@ -39,11 +39,11 @@ internal val AudioTypography = Typography().run {
     )
 }
 
-/** Text scale (01 §3); sizes are in `sp`, so system font scale is respected. */
+/** Text scale (01 §3): five sizes with a role each; sizes are in `sp`, so the system font scale is respected. */
 object AudioType {
-    val title = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-    val hero = TextStyle(fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
-    val body = TextStyle(fontSize = 15.sp)
-    val rowTitle = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.Medium)
-    val caption = TextStyle(fontSize = 13.sp)
+    val caption = TextStyle(fontSize = 13.sp)                                  // secondary lines, segments, nav labels
+    val body = TextStyle(fontSize = 15.sp)                                     // default text, banners
+    val rowTitle = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.Medium) // list rows, buttons
+    val title = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.Medium)    // recognised track, dialogs
+    val hero = TextStyle(fontSize = 26.sp, fontWeight = FontWeight.Medium)     // screen titles
 }

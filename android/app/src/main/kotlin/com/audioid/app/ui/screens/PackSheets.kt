@@ -23,7 +23,7 @@ fun PackImportSheet(r: PackImportResult, created: Boolean, onDismiss: () -> Unit
         ),
         notice = stringResource(R.string.pack_ready_notice), noticeOk = true,
         details = if (r.rejected.isEmpty()) null else stringResource(R.string.rejected_count, r.rejected.size) to
-            r.rejected.joinToString("\n") { "${it.name} — ${t.error(it.code)}" },
+            r.rejected.joinToString("\n") { "${it.name}: ${t.error(it.code)}" },
     )
 }
 
@@ -54,7 +54,7 @@ fun PickResultSheet(r: PickResult, onDismiss: () -> Unit, onCompileNew: () -> Un
         lines = listOf(stringResource(R.string.pick_result_summary, r.added, r.duplicateUri, linked, r.suspectedDup, r.rejected.size)),
         notice = notices.joinToString("\n").ifEmpty { null },
         details = if (r.rejected.isEmpty()) null else stringResource(R.string.rejected_count, r.rejected.size) to
-            r.rejected.joinToString("\n") { "${it.name} — ${t.error(it.code)}" },
+            r.rejected.joinToString("\n") { "${it.name}: ${t.error(it.code)}" },
         primary = if (r.added > 0) stringResource(R.string.action_compile_added) else stringResource(R.string.action_done),
         onPrimary = if (r.added > 0) onCompileNew else onDismiss,
         secondary = if (r.added > 0) stringResource(R.string.action_later) else null,

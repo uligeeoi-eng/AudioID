@@ -54,7 +54,7 @@ fun AudioSheet(onDismiss: () -> Unit, content: @Composable () -> Unit) {
 }
 
 @Composable
-fun SheetTitle(text: String) = Txt(text, size = 18.sp, weight = FontWeight.SemiBold)
+fun SheetTitle(text: String) = Txt(text, size = 20.sp, weight = FontWeight.SemiBold)
 
 /** Menu of actions; choosing one closes the sheet first, then runs the action. */
 @Composable
@@ -114,7 +114,7 @@ fun ConfirmDialog(title: String, text: String, confirm: String, onConfirm: () ->
     val c = Ui.c
     AlertDialog(
         onDismissRequest = onDismiss, containerColor = c.sf, titleContentColor = c.tx, textContentColor = c.t2,
-        title = { Txt(title, size = 18.sp, weight = FontWeight.SemiBold) },
+        title = { Txt(title, size = 20.sp, weight = FontWeight.SemiBold) },
         text = { Mut(text) },
         confirmButton = { TextBtn(confirm, color = c.er) { onDismiss(); onConfirm() } },
         dismissButton = { TextBtn(stringResource(R.string.action_cancel), color = c.t2, onClick = onDismiss) },
@@ -147,7 +147,7 @@ fun NameDialog(
     }
     AlertDialog(
         onDismissRequest = onDismiss, containerColor = c.sf,
-        title = { Txt(title, size = 18.sp, weight = FontWeight.SemiBold) },
+        title = { Txt(title, size = 20.sp, weight = FontWeight.SemiBold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 AudioField(text, { text = it; error = "" }, stringResource(R.string.library_name_hint), maxLen = 60)

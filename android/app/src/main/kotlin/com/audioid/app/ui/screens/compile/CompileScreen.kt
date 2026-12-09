@@ -87,7 +87,7 @@ fun CompileScreen(store: AppStore, vm: CompileViewModel, onBack: () -> Unit) {
                     Mut(stringResource(R.string.compile_overall))
                     Chip(queueLabel(q.state), if (q.state == QueueRun.Running) Tone.Accent else Tone.Neutral)
                 }
-                Txt(stringResource(R.string.compile_of, q.processed, q.total), Modifier.padding(top = 4.dp, bottom = 10.dp), 17.sp)
+                Txt(stringResource(R.string.compile_of, q.processed, q.total), Modifier.padding(top = 4.dp, bottom = 10.dp), 16.sp)
                 Bar({ q.progress }, color = c.ok)
                 Mut(stringResource(R.string.compile_counts, q.done, q.remaining, q.failed), Modifier.padding(top = 8.dp))
             }
