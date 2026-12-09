@@ -7,6 +7,10 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// Base version. CI can replace it for one build with AUDIOID_VERSION (workflow input `version`).
+// tools/resolve-version.sh reads this line, so keep the format `val appVersionName = "x.y.z"`.
+val appVersionName = "0.1.0"
+
 android {
     namespace = "com.audioid.app"
     compileSdk = 36
@@ -19,7 +23,7 @@ android {
         // Android installs an update only over an APK with a lower versionCode. CI passes the workflow run
         // number (always increasing); local builds keep 1.
         versionCode = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toIntOrNull() ?: 1
-        versionName = "0.1.0"
+        versionName = providers.environmentVariable("AUDIOID_VERSION").orNull?.takeIf { it.isNotBlank() } ?: appVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += "arm64-v8a" }     // single-ABI APK (I-19)
     }

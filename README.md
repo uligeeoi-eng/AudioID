@@ -13,17 +13,41 @@
 
 ## Збірка в GitHub Actions
 
-Workflow `.github/workflows/android.yml` запускається на кожен push, pull request і вручну. Artifacts на сторінці запуску:
+Workflow `.github/workflows/android.yml`. Push і pull request запускають варіант `checked`. Вручну:
+Actions → **Android ARM64** → **Run workflow** → оберіть `variant` і, за потреби, `version`.
+
+| `variant` | Що робить |
+|---|---|
+| `checked` | Rust-перевірки, тести Kotlin, Lint, збірка й перевірка APK (повна перевірка) |
+| `build` | лише збірка й перевірка APK, без тестів |
+| `tests` | Rust-перевірки й тести Kotlin; APK не збирається |
+
+Код у `checked` і `build` однаковий, з тими самими оптимізаціями (Rust: LTO fat, `codegen-units=1`, `opt-level=3`; R8 і shrinkResources),
+тому APK мають однаковий розмір. Різниця лише в тому, що `build` пропускає тести.
+
+### Версія й оновлення
+
+- **Версія** застосунку (`versionName`) — поле `version` у формі запуску, формат `x.y.z` (можна `0.3.0-rc.1`).
+  Порожнє поле лишає версію з `appVersionName` у `android/app/build.gradle.kts`.
+- **Попередню версію** видно в розділі **Releases** на головній сторінці репозиторію, у підсумку запуску
+  («було … → стало …») і в списку запусків Actions, де в назві ручного запуску є варіант і введена версія.
+- **Оновлення поверх старої збірки** працює, якщо APK має більший `versionCode` і той самий підпис. `versionCode` дорівнює
+  номеру запуску й зростає сам. Збірка падає, якщо `versionCode` інший або сертифікат не збігається з `tools/release-cert.sha256`.
+  Нижчу збірку поверх вищої Android не ставить: застосунок треба видалити (дані зникнуть).
+- **Release** створюється лише для ручного запуску на `main` зі справжнім ключем (`checked` або `build`). Там версія, номер збірки,
+  SHA-256 APK і посилання на запуск. Сам APK до релізу не додається: репозиторій публічний.
+
+### Що на сторінці запуску
 
 | Artifact | Що всередині |
 |---|---|
-| `AudioID-Android-ARM64-Release` | release APK, звіт, SHA-256. **Без release-ключа APK не підписаний і не встановиться** |
-| `AudioID-Android-ARM64-TestSigned` | той самий застосунок, підписаний одноразовим тестовим ключем — для спроби на телефоні |
+| `AudioID-Android-ARM64-Release` | один APK `AudioID-<версія>-b<збірка>-arm64-v8a.apk`, звіт збірки, перевірка APK, SHA-256 |
 | `AudioID-Android-ARM64-Diagnostics` | unstripped `.so`, R8 mapping, логи, звіти тестів і Lint |
 
-Тестовий ключ щоразу новий: перед встановленням наступної збірки попередню треба видалити (дані застосунку зникнуть).
-Для справжнього підпису додайте в Settings → Secrets and variables → Actions: `AUDIOID_KEYSTORE_BASE64`
-(файл ключа в base64), `AUDIOID_KEYSTORE_PASSWORD`, `AUDIOID_KEY_ALIAS`, `AUDIOID_KEY_PASSWORD`.
+Підпис — секрети Settings → Secrets and variables → Actions: `AUDIOID_KEYSTORE_BASE64` (файл ключа в base64),
+`AUDIOID_KEYSTORE_PASSWORD`, `AUDIOID_KEY_ALIAS`, `AUDIOID_KEY_PASSWORD`. Без них CI підписує одноразовим ключем, а файл
+називається `…-TEST-SIGNED-no-update.apk`: такий APK не оновлює попередній.
+Локально: `AUDIOID_VERSION=0.2.0 GITHUB_RUN_NUMBER=100 ./gradlew :app:assembleRelease` у `android/` (без `GITHUB_RUN_NUMBER` `versionCode` = 1).
 
 ## Структура
 
