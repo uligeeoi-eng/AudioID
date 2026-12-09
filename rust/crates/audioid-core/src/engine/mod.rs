@@ -64,7 +64,7 @@ impl Engine {
 
         let now = now_ms();
         let opened = Db::open(&paths.root, now)?;
-        let settings = SettingsStore::load(&opened.db, cfg.low_ram)?;
+        let settings = SettingsStore::load_for(&opened.db, cfg.low_ram, cfg.total_ram_mb)?;
         let bus = EventBus::new(host.clone());
         let ctx = Arc::new(Ctx {
             cfg,

@@ -30,6 +30,7 @@ pub mod index;
 pub mod library;
 pub mod logging;
 pub mod matcher;
+pub mod memory;
 pub mod names;
 pub mod pack;
 pub mod params;

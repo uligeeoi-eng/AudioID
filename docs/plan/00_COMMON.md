@@ -290,6 +290,7 @@ CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);   -- знач
 | `listen.repeat_min_gap_s` | int | 15 | 5–120 | Мінімальний інтервал для нового спрацювання того самого треку (**без UI**, лише налаштування/тести) |
 | `listen.energy_gate` | bool | true | | Не обробляти кадри тиші |
 | `listen.auto_stop_min` | int | 0 | 0–1440 | 0 = слухати безкінечно; інакше авто-стоп |
+| `memory.limit_mb` | int | 0 | 0 або 256…½ RAM пристрою | Ліміт пам'яті для компіляції, МБ; 0 = авто (¼ RAM, 256–1024 МБ). Верхня межа рахується від RAM пристрою (`memory.rs`), не від константи |
 | `compile.concurrency` | int | 1 | 1–4 | Паралельні воркери |
 | `compile.only_charging` | bool | false | | Запускати чергу лише на зарядці |
 | `compile.auto_dup_scan` | bool | true | | Акустичний пошук дублікатів після черги |
@@ -299,7 +300,7 @@ CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);   -- знач
 | `ui.theme` | enum | `system` | `system`/`dark`/`light` | |
 
 `settings.set` **MUST** клампити значення в діапазон і повертати фактично збережені.
-Діапазони залежать від пристрою: на `low_ram`-пристроях (`ActivityManager.isLowRamDevice`) максимум `compile.concurrency` = 1 (`settings.get.ranges` це відображає).
+Ліміт пам'яті: кількість воркерів компіляції = `min(compile.concurrency, limit ÷ 40 МБ)`, але не менше 1 (`memory::worker_slots`). Діапазони залежать від пристрою: на `low_ram`-пристроях (`ActivityManager.isLowRamDevice`) максимум `compile.concurrency` = 1 (`settings.get.ranges` це відображає).
 
 ### 7.5 Пакет відбитків (`.aipack`) — обмін готовою бібліотекою (D-36)
 - **Навіщо:** скомпілювати один раз і користуватися на іншому телефоні, після перевстановлення, або скомпілювати на ПК (`audioid-cli pack`, 02 §17) і лише імпортувати на слабкий пристрій.

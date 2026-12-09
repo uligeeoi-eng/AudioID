@@ -24,6 +24,9 @@ pub struct EngineConfig {
     pub api_level: i32,
     #[serde(default)]
     pub low_ram: bool,
+    /// Device RAM in MB (0 = unknown); bounds the user's memory limit (00 §7.4).
+    #[serde(default)]
+    pub total_ram_mb: u64,
     #[serde(default)]
     pub log_level: String,
     #[serde(default)]
@@ -38,6 +41,7 @@ impl EngineConfig {
             abi: std::env::consts::ARCH.into(),
             api_level: 0,
             low_ram: false,
+            total_ram_mb: 0,
             log_level: "info".into(),
             debug: false,
         }

@@ -223,6 +223,7 @@ object AppGraph {
             .put("abi", Build.SUPPORTED_ABIS.firstOrNull() ?: "")
             .put("api_level", ApiCaps.sdk)
             .put("low_ram", am.isLowRamDevice)
+            .put("total_ram_mb", ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.totalMem / (1024L * 1024L))
             .put("log_level", if (BuildConfig.DEBUG) "debug" else "info")
             .put("debug", BuildConfig.DEBUG)
     }

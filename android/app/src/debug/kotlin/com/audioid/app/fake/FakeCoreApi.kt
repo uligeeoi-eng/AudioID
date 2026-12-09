@@ -56,12 +56,12 @@ class FakeCoreApi(
     private val settingsDefaults = linkedMapOf<String, Any>(
         "listen.window_s" to 10, "listen.pause_s" to 5, "listen.sensitivity" to "balanced", "listen.repeat_guard" to true,
         "listen.repeat_min_gap_s" to 15, "listen.energy_gate" to true, "listen.auto_stop_min" to 0,
-        "compile.concurrency" to 1, "compile.only_charging" to false, "compile.auto_dup_scan" to true,
+        "memory.limit_mb" to 0, "compile.concurrency" to 1, "compile.only_charging" to false, "compile.auto_dup_scan" to true,
         "notify.on_recognition" to true, "notify.on_compile_done" to false, "history.max_rows" to 5000, "ui.theme" to "system",
     )
     private val settingsRanges = linkedMapOf(
         "listen.window_s" to (8 to 60), "listen.pause_s" to (0 to 600), "listen.repeat_min_gap_s" to (5 to 120),
-        "listen.auto_stop_min" to (0 to 1440), "compile.concurrency" to (1 to 4), "history.max_rows" to (100 to 100000),
+        "listen.auto_stop_min" to (0 to 1440), "compile.concurrency" to (1 to 4), "memory.limit_mb" to (0 to 1024), "history.max_rows" to (100 to 100000),
     )
     private val settings = LinkedHashMap(settingsDefaults)
 

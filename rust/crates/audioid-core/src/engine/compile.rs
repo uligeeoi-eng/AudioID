@@ -469,7 +469,9 @@ impl CompileEngine {
 
     fn spawn_workers(self: &Arc<Self>, wanted: usize) {
         let concurrency = self.ctx.settings.int("compile.concurrency").max(1) as usize;
-        let n = concurrency.min(wanted.max(1));
+        let by_memory =
+            crate::memory::worker_slots(self.ctx.settings.memory_limit_mb(), concurrency);
+        let n = by_memory.min(wanted.max(1));
         for i in 0..n {
             self.q.lock().workers += 1;
             let me = self.clone();
