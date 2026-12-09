@@ -11,3 +11,7 @@ android/local.properties
 
 # Native libraries are produced by `cargo ndk` (Gradle task buildRust)
 android/app/src/main/jniLibs/
+
+# Python bytecode (never commit)
+__pycache__/
+*.pyc
