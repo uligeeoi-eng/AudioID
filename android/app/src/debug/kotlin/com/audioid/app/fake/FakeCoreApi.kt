@@ -56,12 +56,16 @@ class FakeCoreApi(
     private val settingsDefaults = linkedMapOf<String, Any>(
         "listen.window_s" to 10, "listen.pause_s" to 5, "listen.sensitivity" to "balanced", "listen.repeat_guard" to true,
         "listen.repeat_min_gap_s" to 15, "listen.energy_gate" to true, "listen.auto_stop_min" to 0,
-        "memory.limit_mb" to 0, "compile.concurrency" to 1, "compile.only_charging" to false, "compile.auto_dup_scan" to true,
+        "memory.limit_mb" to 0, "listen.index_ram_mb" to 0, "listen.threads" to 1, "listen.custom.eval_ms" to 500,
+        "listen.custom.min_votes" to 14, "listen.custom.ratio_x10" to 25, "listen.custom.min_span_ms" to 3000, "listen.custom.min_buckets" to 3,
+        "listen.custom.confirmations" to 2, "compile.concurrency" to 1, "compile.only_charging" to false, "compile.auto_dup_scan" to true,
         "notify.on_recognition" to true, "notify.on_compile_done" to false, "history.max_rows" to 5000, "ui.theme" to "system",
     )
     private val settingsRanges = linkedMapOf(
         "listen.window_s" to (8 to 60), "listen.pause_s" to (0 to 600), "listen.repeat_min_gap_s" to (5 to 120),
-        "listen.auto_stop_min" to (0 to 1440), "compile.concurrency" to (1 to 4), "memory.limit_mb" to (0 to 1024), "history.max_rows" to (100 to 100000),
+        "listen.auto_stop_min" to (0 to 1440), "compile.concurrency" to (1 to 4), "memory.limit_mb" to (0 to 1024), "listen.index_ram_mb" to (0 to 1024), "listen.threads" to (1 to 4),
+        "listen.custom.eval_ms" to (23 to 2000), "listen.custom.min_votes" to (4 to 80), "listen.custom.ratio_x10" to (10 to 60),
+        "listen.custom.min_span_ms" to (500 to 8000), "listen.custom.min_buckets" to (1 to 8), "listen.custom.confirmations" to (1 to 5), "history.max_rows" to (100 to 100000),
     )
     private val settings = LinkedHashMap(settingsDefaults)
 
@@ -380,7 +384,7 @@ class FakeCoreApi(
                     is Boolean -> v as? Boolean ?: return err("E_BAD_REQUEST")
                     else -> {
                         val s = v as? String ?: return err("E_BAD_REQUEST")
-                        val ok = when (k) { "ui.theme" -> s in listOf("system", "dark", "light"); "listen.sensitivity" -> s in listOf("strict", "balanced", "sensitive"); else -> true }
+                        val ok = when (k) { "ui.theme" -> s in listOf("system", "dark", "light"); "listen.sensitivity" -> s in listOf("strict", "balanced", "sensitive", "custom"); else -> true }
                         if (!ok) return err("E_BAD_REQUEST"); s
                     }
                 }
