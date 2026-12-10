@@ -55,10 +55,6 @@
     <string name="add_to_named">Додати до «%1$s»</string>
     <string name="add_to_named_title">Додати до «%1$s»</string>
     <string name="app_name">AudioID</string>
-    <string name="auto_stop_120">2 год</string>
-    <string name="auto_stop_30">30 хв</string>
-    <string name="auto_stop_60">1 год</string>
-    <string name="auto_stop_off">Вимк.</string>
     <string name="banner_listen_interrupted">Слухання було перервано</string>
     <string name="banner_mic_needed">Для слухання потрібен доступ до мікрофона</string>
     <string name="banner_outdated">%1$d файлів потребують перекомпіляції</string>
@@ -68,10 +64,8 @@
     <string name="cd_back">Назад</string>
     <string name="cd_cancel_selection">Скасувати вибір</string>
     <string name="cd_compile">Компіляція</string>
-    <string name="cd_decrease">Зменшити</string>
     <string name="cd_duplicate">Дублікат</string>
     <string name="cd_history">Історія розпізнавань</string>
-    <string name="cd_increase">Збільшити</string>
     <string name="cd_listen">Слухати</string>
     <string name="cd_select_all">Вибрати все</string>
     <string name="cd_sort">Сортування</string>
@@ -237,7 +231,6 @@
     <string name="pack_ready_notice">Пісні готові до розпізнавання.</string>
     <string name="pack_skipped_notice">До пакета не потрапило %1$d пісень без відбитка. Скомпілюйте їх і повторіть</string>
     <string name="pack_source_hint">Додайте справжній файл із тим самим іменем, і джерело прив’яжеться автоматично.</string>
-    <string name="pause_option">%1$d с</string>
     <string name="phase_adding">Додавання</string>
     <string name="phase_probing">Аналіз</string>
     <string name="phase_scanning">Пошук файлів</string>
@@ -275,10 +268,14 @@
     <string name="setting_auto_stop">Автозупинка</string>
     <string name="setting_concurrency">Потоки</string>
     <string name="setting_concurrency_hint">Більше потоків: більше тепла й витрати батареї</string>
-    <string name="setting_memory">Пам’ять для компіляції</string>
-    <string name="setting_memory_auto">Авто</string>
-    <string name="setting_memory_hint">Один потік ≈ 40 МБ. «Авто»: чверть пам’яті пристрою.</string>
-    <string name="memory_mb_value">%1$d МБ</string>
+    <string name="setting_memory_hint_auto">Чверть пам’яті пристрою</string>
+    <string name="setting_memory_limit">Ліміт пам’яті</string>
+    <string name="setting_pause_length">Тривалість паузи</string>
+    <string name="setting_auto_stop_after">Зупинити через</string>
+    <string name="unit_min">хв</string>
+    <string name="unit_mb">МБ</string>
+    <string name="setting_memory">Пам’ять для компіляції: авто</string>
+    <string name="setting_memory_hint">Один потік ≈ 40 МБ</string>
     <string name="setting_energy_gate">Пропускати тишу</string>
     <string name="setting_find_dups">Знайти дублікати зараз</string>
     <string name="setting_history_max">Історія: макс. записів</string>
@@ -332,7 +329,7 @@
     <string name="theme_dark">Темна</string>
     <string name="theme_light">Світла</string>
     <string name="theme_system">Система</string>
-    <string name="unit_s"> с</string>
+    <string name="unit_s">с</string>
     <string name="warn_battery_opt">Система може зупиняти слухання у фоні. Вимкніть обмеження батареї для застосунку</string>
     <string name="warn_index_stale">Бібліотека змінилась, індекс оновлюється</string>
     <string name="warn_mic_clipping">Занадто гучно, звук спотворюється. Відсуньте телефон</string>
