@@ -12,6 +12,7 @@ use crate::engine::listen::ListenSettings;
 use crate::error::{ApiError, ErrorCode, Result};
 use crate::memory;
 use crate::params::Sensitivity;
+use crate::params::{Custom, Preset, EVAL_MS_MAX, EVAL_MS_MIN};
 use crate::util::Shared;
 
 #[derive(Clone, Copy)]
@@ -49,7 +50,71 @@ const DEFS: &[(&str, Kind)] = &[
         "listen.sensitivity",
         Kind::Enum {
             def: "balanced",
-            values: &["strict", "balanced", "sensitive"],
+            values: &["strict", "balanced", "sensitive", "custom"],
+        },
+    ),
+    (
+        "listen.custom.eval_ms",
+        Kind::Int {
+            def: 500,
+            min: EVAL_MS_MIN as i64,
+            max: EVAL_MS_MAX as i64,
+        },
+    ),
+    (
+        "listen.custom.min_votes",
+        Kind::Int {
+            def: 14,
+            min: 4,
+            max: 80,
+        },
+    ),
+    (
+        "listen.custom.ratio_x10",
+        Kind::Int {
+            def: 25,
+            min: 10,
+            max: 60,
+        },
+    ),
+    (
+        "listen.custom.min_span_ms",
+        Kind::Int {
+            def: 3000,
+            min: 500,
+            max: 8000,
+        },
+    ),
+    (
+        "listen.custom.min_buckets",
+        Kind::Int {
+            def: 3,
+            min: 1,
+            max: 8,
+        },
+    ),
+    (
+        "listen.custom.confirmations",
+        Kind::Int {
+            def: 2,
+            min: 1,
+            max: 5,
+        },
+    ),
+    (
+        INDEX_RAM_KEY,
+        Kind::Int {
+            def: 0,
+            min: 0,
+            max: 65_536,
+        },
+    ),
+    (
+        THREADS_KEY,
+        Kind::Int {
+            def: 1,
+            min: 1,
+            max: 4,
         },
     ),
     ("listen.repeat_guard", Kind::Bool(true)),
@@ -109,11 +174,16 @@ const DEFS: &[(&str, Kind)] = &[
 
 /// Memory limit for compilation in MB; 0 = automatic. Its range depends on the device (memory.rs).
 pub const MEMORY_KEY: &str = "memory.limit_mb";
+/// Voting threads while listening; the range is 1 to 4 and never above the CPU count (1 on low-RAM devices).
+pub const THREADS_KEY: &str = "listen.threads";
+/// Largest index (MB) kept in RAM while listening; 0 = automatic. A bigger index stays memory-mapped.
+pub const INDEX_RAM_KEY: &str = "listen.index_ram_mb";
 
 pub struct SettingsStore {
     values: Mutex<BTreeMap<String, Value>>,
     low_ram: bool,
     ram_mb: u64,
+    cpus: u32,
     listen: Arc<Shared<ListenSettings>>,
 }
 
@@ -136,7 +206,7 @@ impl SettingsStore {
         let bad =
             |what: &str| ApiError::new(ErrorCode::BadRequest, format!("setting {key}: {what}"));
         let kind = def_of(key).ok_or_else(|| bad("unknown key"))?;
-        if key == MEMORY_KEY {
+        if key == MEMORY_KEY || key == INDEX_RAM_KEY {
             let n = v
                 .as_i64()
                 .or_else(|| v.as_f64().filter(|f| f.fract() == 0.0).map(|f| f as i64))
@@ -147,6 +217,13 @@ impl SettingsStore {
                 memory::effective_mb(n, self.ram_mb) as i64
             };
             return Ok(json!(stored));
+        }
+        if key == THREADS_KEY {
+            let n = v
+                .as_i64()
+                .or_else(|| v.as_f64().filter(|f| f.fract() == 0.0).map(|f| f as i64))
+                .ok_or_else(|| bad("expected an integer"))?;
+            return Ok(json!(n.clamp(1, self.threads_max())));
         }
         match self.effective(kind) {
             Kind::Int { min, max, .. } => {
@@ -196,6 +273,7 @@ impl SettingsStore {
             values: Mutex::new(BTreeMap::new()),
             low_ram,
             ram_mb,
+            cpus: std::thread::available_parallelism().map_or(1, |n| n.get() as u32),
             listen: Arc::new(Shared::new(ListenSettings::default())),
         };
         let mut map = BTreeMap::new();
@@ -245,7 +323,12 @@ impl SettingsStore {
     pub fn ranges(&self) -> Value {
         let mut m = Map::new();
         for (k, kind) in DEFS {
-            if *k == MEMORY_KEY {
+            if *k == THREADS_KEY {
+                m.insert(
+                    k.to_string(),
+                    json!({ "min": 1, "max": self.threads_max() }),
+                );
+            } else if *k == MEMORY_KEY || *k == INDEX_RAM_KEY {
                 m.insert(
                     k.to_string(),
                     json!({ "min": 0, "max": memory::ceiling_mb(self.ram_mb) }),
@@ -255,6 +338,25 @@ impl SettingsStore {
             }
         }
         Value::Object(m)
+    }
+
+    /// Overrides the detected CPU count (tests, or a count reported by the platform).
+    pub fn with_cpus(mut self, cpus: u32) -> Self {
+        self.cpus = cpus.max(1);
+        self
+    }
+
+    fn threads_max(&self) -> i64 {
+        if self.low_ram {
+            1
+        } else {
+            (self.cpus as i64).clamp(1, 4)
+        }
+    }
+
+    /// Largest index, in MB, that is read into RAM for listening (0 in the setting = automatic).
+    pub fn index_ram_limit_mb(&self) -> u64 {
+        memory::effective_mb(self.int(INDEX_RAM_KEY), self.ram_mb)
     }
 
     /// Compilation memory limit in MB, already clamped to this device (0 in the setting = automatic).
@@ -319,6 +421,17 @@ impl SettingsStore {
                     .as_str()
                     .and_then(Sensitivity::parse)
                     .unwrap_or(Sensitivity::Balanced),
+                custom: Custom {
+                    eval_ms: self.int("listen.custom.eval_ms") as u32,
+                    preset: Preset {
+                        min_votes: self.int("listen.custom.min_votes") as u32,
+                        ratio: self.int("listen.custom.ratio_x10") as f32 / 10.0,
+                        min_span_ms: self.int("listen.custom.min_span_ms") as u32,
+                        min_buckets: self.int("listen.custom.min_buckets") as u32,
+                        confirmations: self.int("listen.custom.confirmations") as u32,
+                    },
+                },
+                threads: self.int(THREADS_KEY) as u32,
                 repeat_guard: self.bool("listen.repeat_guard"),
                 repeat_min_gap_s: self.int("listen.repeat_min_gap_s") as u32,
                 energy_gate: self.bool("listen.energy_gate"),
@@ -350,7 +463,7 @@ mod tests {
         assert_eq!(v["history.max_rows"], 5000);
         assert_eq!(v["ui.theme"], "system");
         assert_eq!(v["compile.auto_dup_scan"], true);
-        assert_eq!(v.as_object().unwrap().len(), 15);
+        assert_eq!(v.as_object().unwrap().len(), 23);
         assert_eq!(v["memory.limit_mb"], 0, "automatic by default");
     }
 
@@ -448,5 +561,52 @@ mod tests {
         assert_eq!(s.memory_limit_mb(), memory::auto_mb(4096));
         let small = SettingsStore::load_for(&db, false, 1024).unwrap();
         assert_eq!(small.ranges()[MEMORY_KEY]["max"], 512);
+    }
+
+    #[test]
+    fn threads_are_bounded_by_the_cpu_count_and_low_ram() {
+        let (_d, db) = test_db();
+        let s = SettingsStore::load(&db, false).unwrap().with_cpus(2);
+        assert_eq!(s.ranges()[THREADS_KEY]["max"], 2);
+        let out = s.set(&db, &patch(json!({ THREADS_KEY: 4 }))).unwrap();
+        assert_eq!(out[THREADS_KEY], 2);
+        let many = SettingsStore::load(&db, false).unwrap().with_cpus(16);
+        assert_eq!(many.ranges()[THREADS_KEY]["max"], 4);
+        let low = SettingsStore::load(&db, true).unwrap().with_cpus(8);
+        assert_eq!(low.ranges()[THREADS_KEY]["max"], 1);
+    }
+
+    #[test]
+    fn custom_settings_reach_the_listen_engine_with_their_limits() {
+        let (_d, db) = test_db();
+        let s = SettingsStore::load(&db, false).unwrap();
+        s.set(
+            &db,
+            &patch(json!({
+                "listen.sensitivity": "custom",
+                "listen.custom.eval_ms": 5,
+                "listen.custom.ratio_x10": 35,
+                "listen.custom.confirmations": 1,
+            })),
+        )
+        .unwrap();
+        let l = s.listen_shared().get();
+        assert_eq!(l.sensitivity, Sensitivity::Custom);
+        let (p, ms) = l.tuning();
+        assert_eq!((ms, p.confirmations), (crate::params::EVAL_MS_MIN, 1));
+        assert!((p.ratio - 3.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn index_ram_limit_follows_the_device_like_the_compile_limit() {
+        let (_d, db) = test_db();
+        let s = SettingsStore::load_for(&db, false, 4096).unwrap();
+        assert_eq!(s.ranges()[INDEX_RAM_KEY]["max"], 2048);
+        assert_eq!(s.index_ram_limit_mb(), memory::auto_mb(4096));
+        s.set(&db, &patch(json!({ INDEX_RAM_KEY: 99_999 })))
+            .unwrap();
+        assert_eq!(s.index_ram_limit_mb(), 2048);
+        s.set(&db, &patch(json!({ INDEX_RAM_KEY: 0 }))).unwrap();
+        assert_eq!(s.index_ram_limit_mb(), memory::auto_mb(4096));
     }
 }

@@ -179,7 +179,7 @@ mod tests {
     use crate::dsp::Hash;
     use crate::fp::blob::{encode_entries, write_blob};
     use crate::index::mem::{MemIndex, MemTrack};
-    use crate::index::mmap::open_index;
+    use crate::index::mmap::{open_index, open_index_with};
     use crate::index::PostingSource;
     use proptest::prelude::*;
 
@@ -231,6 +231,7 @@ mod tests {
             }
             let res = build_index(build, 7, &dir.path().join("index"), &dir.path().join("tmp"), &mut |_| {}).unwrap();
             let file = open_index(&res.path).unwrap();
+            let ram = open_index_with(&res.path, true).unwrap();
             let memi = MemIndex::build(mem).unwrap();
             prop_assert_eq!(file.slot_count(), memi.slot_count());
             prop_assert_eq!(file.entry_count(), memi.entry_count());
@@ -242,7 +243,10 @@ mod tests {
                 let (mut a, mut b) = (Vec::new(), Vec::new());
                 file.lookup(h, &mut a);
                 memi.lookup(h, &mut b);
-                prop_assert_eq!(a, b);
+                let mut c = Vec::new();
+                ram.lookup(h, &mut c);
+                prop_assert_eq!(&a, &b);
+                prop_assert_eq!(a, c);
             }
         }
     }

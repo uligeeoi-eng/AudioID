@@ -16,7 +16,7 @@ use crate::db::{bump_library_rev, library_rev};
 use crate::error::{ApiError, ErrorCode, Result};
 use crate::events::now_ms;
 use crate::index::build::{build_index, cleanup_old_indexes, index_file_name, BuildTrack};
-use crate::index::mmap::open_index;
+use crate::index::mmap::open_index_with;
 use crate::index::PostingSource;
 use crate::params::ALGO_VERSION;
 
@@ -128,7 +128,7 @@ impl IndexManager {
             let path = self.ctx.paths.index.join(index_file_name(rev as u64));
             if !(force && attempt == 0) && path.exists() {
                 self.progress("loading", 0);
-                if let Ok(file) = open_index(&path) {
+                if let Ok(file) = self.open(&path) {
                     if file.header().library_rev == rev as u64
                         && file.header().algo_version == ALGO_VERSION
                     {
@@ -195,7 +195,7 @@ impl IndexManager {
             let _ = std::fs::remove_file(&result.path);
             return Ok(None);
         }
-        let file = open_index(&result.path)?;
+        let file = self.open(&result.path)?;
         let loaded = self.finish_load(file, rev, &result.path)?;
         cleanup_old_indexes(&self.ctx.paths.index, &result.path);
         self.progress("building", 100);
@@ -218,6 +218,16 @@ impl IndexManager {
         let rev = self.ctx.db.read(library_rev)?;
         self.ctx.bus.library_changed(rev, "compile", ids);
         Ok(())
+    }
+
+    /// Opens an index file: read into RAM when it fits `listen.index_ram_mb`, memory-mapped otherwise.
+    fn open(
+        &self,
+        path: &std::path::Path,
+    ) -> Result<crate::index::format::IndexFile<crate::index::mmap::MappedFile>> {
+        let limit_mb = self.ctx.settings.index_ram_limit_mb();
+        let in_ram = std::fs::metadata(path).is_ok_and(|m| fits_in_ram(m.len(), limit_mb));
+        open_index_with(path, in_ram)
     }
 
     fn finish_load(
@@ -256,6 +266,11 @@ impl IndexManager {
     pub fn drop_current(&self) {
         *self.current.lock() = None;
     }
+}
+
+/// Whether an index file of `len` bytes may be read into RAM under a limit of `limit_mb`.
+fn fits_in_ram(len: u64, limit_mb: u64) -> bool {
+    len <= limit_mb.saturating_mul(1 << 20)
 }
 
 /// `(tracks, entries, bytes, mtime)` from the file header without mapping the whole file.
@@ -305,5 +320,36 @@ mod tests {
             drop(held);
             assert_eq!(waiter.join().unwrap().unwrap(), 1);
         });
+    }
+
+    #[test]
+    fn the_listening_index_is_read_into_ram_while_it_fits_the_limit() {
+        assert!(super::fits_in_ram(10 << 20, 256));
+        assert!(
+            super::fits_in_ram(256 << 20, 256),
+            "exactly the limit still fits"
+        );
+        assert!(!super::fits_in_ram((256 << 20) + 1, 256));
+        assert!(!super::fits_in_ram(1, 0));
+
+        let e = TestEngine::new();
+        let ids = e.import_files(&[("a.mp3", TestFile::Music(1))]);
+        e.call("queue.add", json!({"selection": {"ids": ids}}))
+            .unwrap();
+        e.call("queue.start", json!({})).unwrap();
+        e.wait_queue_idle();
+        let index = &e.engine.index;
+        index.ensure(false).unwrap();
+        let path = std::fs::read_dir(&index.ctx.paths.index)
+            .unwrap()
+            .filter_map(|x| x.ok())
+            .map(|x| x.path())
+            .find(|p| p.extension().is_some_and(|x| x == "aiix"))
+            .expect("an index file");
+        let file = index.open(&path).unwrap();
+        assert!(
+            file.container().is_in_ram(),
+            "automatic limit holds a tiny index"
+        );
     }
 }

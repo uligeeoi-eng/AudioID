@@ -103,6 +103,11 @@ pub struct IndexFile<B: AsRef<[u8]> + Send + Sync> {
 }
 
 impl<B: AsRef<[u8]> + Send + Sync> IndexFile<B> {
+    /// The byte container the index was parsed from.
+    pub fn container(&self) -> &B {
+        &self.bytes
+    }
+
     /// Checks magic/version, `file_len == total_size`, the layout, both CRCs and alignment.
     /// The entries themselves are not scanned (the file is immutable after `rename`).
     pub fn parse(bytes: B) -> Result<Self> {

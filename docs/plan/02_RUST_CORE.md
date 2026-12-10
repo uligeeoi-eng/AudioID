@@ -67,7 +67,8 @@ pub const MAX_TRACK_S: f32 = 6.0 * 3600.0; pub const MIN_TRACK_S: f32 = 5.0;
 pub const MAX_POSTINGS: usize = 512;      // хеші з більшою кількістю входжень ігноруються ("стоп-лист")
 pub const MAX_SLOTS: usize = 65_535;
 pub const ZONE_DT_EARLY: u32 = 24; pub const FAN_OUT_EARLY: usize = 3;   // лише Query, §5.1
-pub const fn eval_interval_ms(s) -> u32;  // strict 1000, balanced/sensitive 500
+pub const fn eval_interval_ms(s) -> u32;  // strict 1000, balanced/sensitive 500; custom — з `Custom::eval_ms` (23…2000)
+pub const EVAL_MS_MIN: u32 = 23; pub const EVAL_MS_MAX: u32 = 2000;   // один кадр відбитка; частіше оцінювати марно
 pub const MIN_LISTEN_MS: u32 = 3000;
 ```
 Початкові значення піків/порогів **калібруються у Stage 1** (§5.6, §8.4) і далі заморожуються; після заморожування зміна = bump `ALGO_VERSION`.
@@ -184,7 +185,7 @@ ENTRIES: entry_count × u64 // (h24 << 36) | (slot16 << 20) | frame20 ; відс
 5. Блоб, що зник/пошкоджений під час збірки, — пропустити, позначити трек `failed(E_INDEX_CORRUPT)`, `library_rev++` (індекс буде перебудовано).
 
 ### 7.4 Завантаження і безпека
-`mmap` (`Advice::Random`), перевірка: magic/версії, `file_len == total_size`, обидва CRC. Невдача → видалити файл → `E_INDEX_CORRUPT` → перебудова. Файл після `rename` **ніколи не змінюється** (захист від SIGBUS). Підміна живого індексу: `RwLock<Arc<Index>>`; матчер бере `Arc` на початку оцінки.
+`mmap` (`Advice::Random`) або, для слухання, читання всього файлу в `Vec<u8>`, коли він ≤ `listen.index_ram_mb` (`open_index_with`; помилка читання → `mmap`), перевірка: magic/версії, `file_len == total_size`, обидва CRC. Невдача → видалити файл → `E_INDEX_CORRUPT` → перебудова. Файл після `rename` **ніколи не змінюється** (захист від SIGBUS). Підміна живого індексу: `RwLock<Arc<Index>>`; матчер бере `Arc` на початку оцінки.
 Стан для `library.stats.index.state`: `none | stale (rev ≠ library_rev) | building | ready`.
 **Прогрів:** після `queue.finished` (і після `library.remove`/`restore`) — фонова збірка (низький пріоритет потоку), щоб `listen.start` не чекав.
 
@@ -210,6 +211,9 @@ accept_candidate = V1 ≥ min_votes && V1 ≥ ratio·max(V2,3) && span_ms ≥ mi
 ```
 **Підтвердження:** кандидат має пройти `confirmations` оцінок **поспіль** з тим самим `T1` (або тією ж групою) та `|o1 − o1_prev| ≤ 2` кадри. Інакше лічильник скидається.
 `confidence` (лише для UI) = `clamp(V1 / (2·min_votes), 0, 1)`.
+
+### 8.3a Кроки оцінки, шарди й потоки
+`ListenEngine::push` ділить блок мікрофона (100 мс) на частини завдовжки в один інтервал оцінки (не менше кадру, 1024 семпли) і оцінює між частинами; після збігу решта блока відкидається. Голоси матчера розкладені на 4 шарди за `slot % 4` (кількість шардів фіксована, тому результат не залежить від числа потоків): часовий розмах переможця читається лише з його шарда, а підрахунок найкращого зсуву по слотах іде паралельно на `listen.threads` потоках (`std::thread::scope`, не більше 4), коли голосів ≥ 20 000; збій запуску потоку → один потік. `listen.sensitivity = custom` бере `Custom { eval_ms, preset }` з налаштувань `listen.custom.*`.
 
 ### 8.4 Пресети (початкові; калібруються в Stage 1; межі допустимих змін обов'язкові)
 | preset | min_votes | ratio | min_span_ms | min_buckets | confirmations |

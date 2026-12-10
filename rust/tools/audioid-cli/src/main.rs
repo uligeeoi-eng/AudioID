@@ -76,6 +76,11 @@ enum Cmd {
         #[arg(long)]
         lib: PathBuf,
     },
+    /// Cost of one matcher evaluation by library size and evaluation interval
+    BenchEval {
+        #[arg(long)]
+        lib: PathBuf,
+    },
     /// Search index tools
     Index {
         #[command(subcommand)]
@@ -142,6 +147,7 @@ fn main() -> Result<()> {
             negatives,
         } => sim::eval_fp(&lib, &negatives, &sim),
         Cmd::Bench { lib } => misc::bench(&lib),
+        Cmd::BenchEval { lib } => misc::bench_eval(&lib),
         Cmd::Index {
             cmd: IndexCmd::Build { lib },
         } => misc::index_build(&lib),

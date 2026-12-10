@@ -20,6 +20,14 @@
             "listen.energy_gate": true,
             "listen.auto_stop_min": 0,
             "memory.limit_mb": 0,
+            "listen.index_ram_mb": 0,
+            "listen.custom.eval_ms": 500,
+            "listen.custom.min_votes": 14,
+            "listen.custom.ratio_x10": 25,
+            "listen.custom.min_span_ms": 3000,
+            "listen.custom.min_buckets": 3,
+            "listen.custom.confirmations": 2,
+            "listen.threads": 1,
             "compile.concurrency": 1,
             "compile.only_charging": false,
             "compile.auto_dup_scan": true,
@@ -37,6 +45,14 @@
             "listen.energy_gate": true,
             "listen.auto_stop_min": 0,
             "memory.limit_mb": 0,
+            "listen.index_ram_mb": 0,
+            "listen.custom.eval_ms": 500,
+            "listen.custom.min_votes": 14,
+            "listen.custom.ratio_x10": 25,
+            "listen.custom.min_span_ms": 3000,
+            "listen.custom.min_buckets": 3,
+            "listen.custom.confirmations": 2,
+            "listen.threads": 1,
             "compile.concurrency": 1,
             "compile.only_charging": false,
             "compile.auto_dup_scan": true,
@@ -69,6 +85,38 @@
             "memory.limit_mb": {
               "min": 0,
               "max": 1024
+            },
+            "listen.index_ram_mb": {
+              "min": 0,
+              "max": 1024
+            },
+            "listen.custom.eval_ms": {
+              "min": 23,
+              "max": 2000
+            },
+            "listen.custom.min_votes": {
+              "min": 4,
+              "max": 80
+            },
+            "listen.custom.ratio_x10": {
+              "min": 10,
+              "max": 60
+            },
+            "listen.custom.min_span_ms": {
+              "min": 500,
+              "max": 8000
+            },
+            "listen.custom.min_buckets": {
+              "min": 1,
+              "max": 8
+            },
+            "listen.custom.confirmations": {
+              "min": 1,
+              "max": 5
+            },
+            "listen.threads": {
+              "min": 1,
+              "max": 4
             },
             "history.max_rows": {
               "min": 100,
