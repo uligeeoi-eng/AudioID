@@ -41,14 +41,45 @@ pub struct EvalInfo {
     pub confirmations: u32,
 }
 
-pub struct Matcher {
-    index: Arc<dyn PostingSource>,
-    preset: Preset,
-    window_frames: u32,
+/// Number of vote shards; fixed, so the result never depends on the thread count.
+const SHARDS: usize = 4;
+/// Below this many distinct votes one thread is faster than spawning scoped threads.
+const PAR_MIN_VOTES: usize = 20_000;
+
+#[derive(Default)]
+struct Shard {
     votes: HashMap<(u16, i64), u32>,
     /// `(t, slot, offset)`, oldest `t` on top: the early pairing pass delivers hashes out of
     /// order, and the window must still expire exactly the old votes.
     ring: BinaryHeap<Reverse<(u32, u16, i64)>>,
+}
+
+/// Best smoothed offset per slot (`votes[o-1] + votes[o] + votes[o+1]`) for the shards
+/// `first, first + step, ...`; the shards hold disjoint slots, so the parts simply merge.
+fn best_of(shards: &[Shard], first: usize, step: usize) -> HashMap<u16, (u32, i64)> {
+    let mut best: HashMap<u16, (u32, i64)> = HashMap::new();
+    for shard in shards.iter().skip(first).step_by(step) {
+        for (&(slot, offset), &v) in &shard.votes {
+            let at = |o: i64| shard.votes.get(&(slot, o)).copied().unwrap_or(0);
+            let score = v + at(offset - 1) + at(offset + 1);
+            let e = best.entry(slot).or_insert((0, i64::MAX));
+            if score > e.0 || (score == e.0 && offset < e.1) {
+                *e = (score, offset);
+            }
+        }
+    }
+    best
+}
+
+pub struct Matcher {
+    index: Arc<dyn PostingSource>,
+    preset: Preset,
+    window_frames: u32,
+    /// Votes split by `slot % SHARDS`: a slot's votes live in one shard, so shards can be scored
+    /// independently (in parallel) and the winner's time spread read from one ring only.
+    shards: Vec<Shard>,
+    threads: usize,
+    par_min_votes: usize,
     scratch: Vec<(u16, u32)>,
     confirm_count: u32,
     last_candidate: Option<(i64, i64)>,
@@ -62,8 +93,9 @@ impl Matcher {
             index,
             preset,
             window_frames,
-            votes: HashMap::new(),
-            ring: BinaryHeap::new(),
+            shards: (0..SHARDS).map(|_| Shard::default()).collect(),
+            threads: 1,
+            par_min_votes: PAR_MIN_VOTES,
             scratch: Vec::new(),
             confirm_count: 0,
             last_candidate: None,
@@ -78,6 +110,21 @@ impl Matcher {
         self.window_frames = window_frames;
     }
 
+    /// Voting threads for `evaluate` (1 = this thread only, at most 4); the result is the same.
+    pub fn set_threads(&mut self, threads: u32) {
+        self.threads = threads.clamp(1, SHARDS as u32) as usize;
+    }
+
+    /// Distinct `(slot, offset)` votes currently in the window (the size of one evaluation).
+    pub fn vote_count(&self) -> usize {
+        self.shards.iter().map(|s| s.votes.len()).sum()
+    }
+
+    /// Smallest `vote_count` for which `evaluate` uses its threads (default 20 000).
+    pub fn set_parallel_min_votes(&mut self, votes: usize) {
+        self.par_min_votes = votes;
+    }
+
     /// Swaps the index; all votes are dropped because slots may have changed (02 §9.5).
     pub fn set_index(&mut self, index: Arc<dyn PostingSource>) {
         self.index = index;
@@ -85,8 +132,10 @@ impl Matcher {
     }
 
     pub fn reset(&mut self) {
-        self.votes.clear();
-        self.ring.clear();
+        for s in &mut self.shards {
+            s.votes.clear();
+            s.ring.clear();
+        }
         self.confirm_count = 0;
         self.last_candidate = None;
         self.confidence = 0.0;
@@ -109,35 +158,68 @@ impl Matcher {
             self.index.lookup(h.h, &mut self.scratch);
             for &(slot, frame) in &self.scratch {
                 let offset = frame as i64 - h.t as i64;
-                *self.votes.entry((slot, offset)).or_insert(0) += 1;
-                self.ring.push(Reverse((h.t, slot, offset)));
+                let shard = &mut self.shards[slot as usize % SHARDS];
+                *shard.votes.entry((slot, offset)).or_insert(0) += 1;
+                shard.ring.push(Reverse((h.t, slot, offset)));
             }
         }
     }
 
     fn expire(&mut self, t_now: u32) {
         let start = t_now.saturating_sub(self.window_frames);
-        while let Some(&Reverse((t, slot, offset))) = self.ring.peek() {
-            if t >= start {
-                break;
-            }
-            self.ring.pop();
-            let key = (slot, offset);
-            let gone = match self.votes.get_mut(&key) {
-                Some(v) => {
-                    *v = v.saturating_sub(1);
-                    *v == 0
+        for shard in &mut self.shards {
+            while let Some(&Reverse((t, slot, offset))) = shard.ring.peek() {
+                if t >= start {
+                    break;
                 }
-                None => false,
-            };
-            if gone {
-                self.votes.remove(&key);
+                shard.ring.pop();
+                let key = (slot, offset);
+                let gone = match shard.votes.get_mut(&key) {
+                    Some(v) => {
+                        *v = v.saturating_sub(1);
+                        *v == 0
+                    }
+                    None => false,
+                };
+                if gone {
+                    shard.votes.remove(&key);
+                }
             }
         }
     }
 
-    fn vote_at(&self, slot: u16, offset: i64) -> u32 {
-        self.votes.get(&(slot, offset)).copied().unwrap_or(0)
+    /// Best offset per slot over all shards, on `self.threads` threads when the work is large
+    /// enough; falls back to one thread if a worker cannot start or fails.
+    fn best_per_slot(&self) -> HashMap<u16, (u32, i64)> {
+        let votes: usize = self.shards.iter().map(|s| s.votes.len()).sum();
+        if self.threads > 1 && votes >= self.par_min_votes {
+            let t = self.threads.min(SHARDS);
+            let shards = &self.shards[..];
+            let parts = std::thread::scope(|sc| {
+                let mut handles = Vec::new();
+                for w in 1..t {
+                    match std::thread::Builder::new()
+                        .spawn_scoped(sc, move || best_of(shards, w, t))
+                    {
+                        Ok(h) => handles.push(h),
+                        Err(_) => return None,
+                    }
+                }
+                let mut parts = vec![best_of(shards, 0, t)];
+                for h in handles {
+                    parts.push(h.join().ok()?);
+                }
+                Some(parts)
+            });
+            if let Some(parts) = parts {
+                let mut best = HashMap::new();
+                for p in parts {
+                    best.extend(p);
+                }
+                return best;
+            }
+        }
+        best_of(&self.shards, 0, 1)
     }
 
     fn reset_confirmation(&mut self) {
@@ -151,15 +233,7 @@ impl Matcher {
         self.expire(t_now);
         self.info = EvalInfo::default();
 
-        // Best smoothed offset per slot: votes[o-1] + votes[o] + votes[o+1].
-        let mut best: HashMap<u16, (u32, i64)> = HashMap::new();
-        for (&(slot, offset), &v) in &self.votes {
-            let score = v + self.vote_at(slot, offset - 1) + self.vote_at(slot, offset + 1);
-            let e = best.entry(slot).or_insert((0, i64::MAX));
-            if score > e.0 || (score == e.0 && offset < e.1) {
-                *e = (score, offset);
-            }
-        }
+        let best = self.best_per_slot();
 
         // T1: highest score, ties → smaller slot.
         let top = best
@@ -189,7 +263,7 @@ impl Matcher {
         // Time spread of the winning votes.
         let (mut t_min, mut t_max) = (u32::MAX, 0u32);
         let mut seconds: Vec<u32> = Vec::new();
-        for &Reverse((t, slot, offset)) in &self.ring {
+        for &Reverse((t, slot, offset)) in &self.shards[t1_slot as usize % SHARDS].ring {
             if slot == t1_slot && (offset - o1).abs() <= 1 {
                 t_min = t_min.min(t);
                 t_max = t_max.max(t);
@@ -403,9 +477,56 @@ mod tests {
         let new: Vec<Hash> = hashes.iter().copied().filter(|h| h.t >= 300).collect();
         m.add_hashes(&new);
         m.add_hashes(&old); // arrives after newer hashes
-        assert!(m.ring.iter().any(|&Reverse((t, _, _))| t < 100));
+        let ring = |m: &Matcher| -> Vec<u32> {
+            m.shards
+                .iter()
+                .flat_map(|s| s.ring.iter().map(|&Reverse((t, _, _))| t))
+                .collect()
+        };
+        assert!(ring(&m).iter().any(|&t| t < 100));
         m.expire(200 + WINDOW);
-        assert!(!m.ring.is_empty());
-        assert!(m.ring.iter().all(|&Reverse((t, _, _))| t >= 200));
+        assert!(!ring(&m).is_empty());
+        assert!(ring(&m).iter().all(|&t| t >= 200));
+    }
+
+    #[test]
+    fn threads_do_not_change_the_result() {
+        let f = fixture();
+        let (hashes, t_now) = query_hashes(clip(&f.signals[2], 4.0, 16.0));
+        let run = |threads: u32| {
+            let mut m = matcher(f.tracks.clone(), Sensitivity::Sensitive);
+            m.par_min_votes = 0; // always take the threaded path when threads > 1
+            m.set_threads(threads);
+            m.add_hashes(&hashes);
+            let first = m.evaluate(t_now);
+            let second = m.evaluate(t_now);
+            (
+                first,
+                second,
+                m.last_info().v1,
+                m.last_info().v2,
+                m.last_info().span_ms,
+            )
+        };
+        let one = run(1);
+        assert!(one.1.is_some(), "the clip must be recognised: {one:?}");
+        for threads in [2, 3, 4, 9] {
+            assert_eq!(run(threads), one, "{threads} threads");
+        }
+    }
+
+    #[test]
+    fn votes_of_one_slot_stay_in_one_shard() {
+        let f = fixture();
+        let mut m = matcher(f.tracks.clone(), Sensitivity::Balanced);
+        let (hashes, _) = query_hashes(clip(&f.signals[0], 0.0, 10.0));
+        m.add_hashes(&hashes);
+        for (i, s) in m.shards.iter().enumerate() {
+            assert!(s.votes.keys().all(|&(slot, _)| slot as usize % SHARDS == i));
+            assert!(s
+                .ring
+                .iter()
+                .all(|&Reverse((_, slot, _))| slot as usize % SHARDS == i));
+        }
     }
 }

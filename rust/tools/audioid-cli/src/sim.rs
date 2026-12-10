@@ -11,7 +11,7 @@ use audioid_core::engine::listen::{
     Directive, ListenEngine, ListenMsg, ListenSettings, MatchAccepted, Phase,
 };
 use audioid_core::index::PostingSource;
-use audioid_core::params::{Sensitivity, MIC_RATE};
+use audioid_core::params::{preset, Custom, Sensitivity, MIC_RATE};
 use audioid_core::synth::Lcg;
 use audioid_core::util::Shared;
 use crossbeam_channel::{unbounded, Receiver};
@@ -37,21 +37,35 @@ pub struct SimFlags {
     /// Disable the repeat-guard
     #[arg(long)]
     pub no_guard: bool,
+    /// Evaluation interval in ms (23..=2000): switches to `custom` with the thresholds of `--sensitivity`
+    #[arg(long)]
+    pub eval_ms: Option<u32>,
+    /// Voting threads (1..=4)
+    #[arg(long, default_value_t = 1)]
+    pub threads: u32,
 }
 
 impl SimFlags {
     pub fn settings(&self) -> Result<ListenSettings> {
         let Some(sensitivity) = Sensitivity::parse(&self.sensitivity) else {
-            bail!("sensitivity must be strict, balanced or sensitive");
+            bail!("sensitivity must be strict, balanced, sensitive or custom");
         };
-        Ok(ListenSettings {
+        let mut settings = ListenSettings {
             window_s: self.window,
             pause_s: self.pause,
             sensitivity,
+            threads: self.threads,
             repeat_guard: !self.no_guard,
             ..ListenSettings::default()
+        };
+        if let Some(eval_ms) = self.eval_ms {
+            settings.custom = Custom {
+                eval_ms,
+                preset: preset(sensitivity),
+            };
+            settings.sensitivity = Sensitivity::Custom;
         }
-        .clamped())
+        Ok(settings.clamped())
     }
 }
 

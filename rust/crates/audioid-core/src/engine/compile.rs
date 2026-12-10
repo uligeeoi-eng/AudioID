@@ -4,9 +4,9 @@
 //! provider read (no progress for 60 s) or a panic can be detected without taking the worker down;
 //! a failed item never stops the queue, except `E_STORAGE_FULL`, which pauses it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::File;
-use std::io::Seek;
+use std::io::{Cursor, Read, Seek};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::mpsc::{channel, RecvTimeoutError};
@@ -27,9 +27,17 @@ use crate::events::now_ms;
 use crate::fp::blob::write_blob;
 use crate::host::UriKind;
 use crate::library;
+use crate::memory;
 use crate::params::ALGO_VERSION;
 
 const WATCHDOG: Duration = Duration::from_secs(60);
+/// How often the read-ahead thread re-checks the queue while it waits for room.
+const READ_AHEAD_POLL: Duration = Duration::from_millis(5);
+
+/// What a decoder reads: the host's file, or the bytes of a track read ahead of time.
+pub trait Source: Read + Seek + Send + Sync {}
+
+impl<T: Read + Seek + Send + Sync> Source for T {}
 
 /// The audio → fingerprint step; production uses the MP3 decoder, tests and tools may inject others.
 pub trait Decoder: Send + Sync {
@@ -38,7 +46,7 @@ pub trait Decoder: Send + Sync {
 
     fn compile(
         &self,
-        file: File,
+        input: Box<dyn Source>,
         byte_len: u64,
         cancelled: &dyn Fn() -> bool,
         progress: &mut dyn FnMut(u64),
@@ -54,12 +62,12 @@ impl Decoder for Mp3Decoder {
 
     fn compile(
         &self,
-        file: File,
+        input: Box<dyn Source>,
         byte_len: u64,
         cancelled: &dyn Fn() -> bool,
         progress: &mut dyn FnMut(u64),
     ) -> Result<CompileResult> {
-        compile_mp3(file, Some(byte_len), cancelled, progress)
+        compile_mp3(input, Some(byte_len), cancelled, progress)
     }
 }
 
@@ -110,6 +118,42 @@ enum Outcome {
     StorageFull,
 }
 
+/// The "4 + 4" queue: tracks whose bytes are read ahead while the workers compile the others.
+/// Byte counts are part of the memory limit (`memory::read_ahead_budget`).
+#[derive(Default)]
+struct ReadAhead {
+    /// Read-ahead tracks in queue order, with their bytes.
+    ready: VecDeque<(i64, Arc<[u8]>)>,
+    /// Tracks being read ahead, or handed to a worker, until that worker is done with them.
+    busy: HashSet<i64>,
+    /// Bytes in `ready` plus bytes a worker still holds.
+    bytes: u64,
+    /// The read-ahead thread is running (set under this lock, so it is spawned once).
+    running: bool,
+    /// Tracks a worker took from `ready` (tests check that the read-ahead was used).
+    #[cfg(test)]
+    taken: u64,
+}
+
+/// Result of one read-ahead pass: keep going, nothing left to read, or the queue is no longer running.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Step {
+    Continue,
+    Idle,
+    Stopped,
+}
+
+/// A track handed to a worker: id, name, and the bytes it was read ahead with (if any).
+type Claimed = (i64, String, Option<Arc<[u8]>>);
+
+/// A track the read-ahead may read next: id, uri, uri kind, and the size the database has.
+struct NextRead {
+    id: i64,
+    uri: String,
+    kind: String,
+    size: u64,
+}
+
 pub struct CompileEngine {
     ctx: Arc<Ctx>,
     index: Arc<IndexManager>,
@@ -117,6 +161,7 @@ pub struct CompileEngine {
     cancel_all: AtomicBool,
     item_cancel: Mutex<HashSet<i64>>,
     shutdown: AtomicBool,
+    ahead: Mutex<ReadAhead>,
 }
 
 impl CompileEngine {
@@ -135,6 +180,7 @@ impl CompileEngine {
             cancel_all: AtomicBool::new(false),
             item_cancel: Mutex::new(HashSet::new()),
             shutdown: AtomicBool::new(false),
+            ahead: Mutex::new(ReadAhead::default()),
         })
     }
 
@@ -482,6 +528,218 @@ impl CompileEngine {
                 self.q.lock().workers -= 1;
             }
         }
+        self.spawn_read_ahead();
+    }
+
+    // ------------------------------------------------------- read-ahead (4 + 4)
+
+    /// How many tracks may wait read ahead (the concurrency setting), and the byte budget.
+    fn read_ahead_limits(&self) -> (usize, u64) {
+        let concurrency = self.ctx.settings.int("compile.concurrency").max(1) as usize;
+        let limit = self.ctx.settings.memory_limit_mb();
+        let workers = memory::worker_slots(limit, concurrency);
+        (concurrency, memory::read_ahead_budget(limit, workers))
+    }
+
+    fn spawn_read_ahead(self: &Arc<Self>) {
+        {
+            let mut a = self.ahead.lock();
+            if a.running {
+                return;
+            }
+            a.running = true;
+        }
+        let me = self.clone();
+        let spawned = std::thread::Builder::new()
+            .name("audioid-read-ahead".into())
+            .spawn(move || me.read_ahead_main());
+        if spawned.is_err() {
+            self.ahead.lock().running = false;
+        }
+    }
+
+    fn read_ahead_wanted(&self) -> bool {
+        !self.shutdown.load(Ordering::SeqCst)
+            && !self.cancel_all.load(Ordering::SeqCst)
+            && self.q.lock().state == QState::Running
+    }
+
+    /// Reads queued tracks into RAM while the queue runs: at most `concurrency` ahead, within the budget.
+    /// A track larger than the whole budget is left to the workers, which read it themselves.
+    fn read_ahead_main(self: Arc<Self>) {
+        loop {
+            let step = loop {
+                match self.read_ahead_step() {
+                    Step::Continue => continue,
+                    other => break other,
+                }
+            };
+            // Give the bytes back and leave; a stop caused by the queue state may be followed by a resume.
+            {
+                let mut a = self.ahead.lock();
+                let ReadAhead {
+                    ready,
+                    busy,
+                    bytes,
+                    running,
+                    ..
+                } = &mut *a;
+                for (id, data) in ready.drain(..) {
+                    busy.remove(&id);
+                    *bytes = bytes.saturating_sub(data.len() as u64);
+                }
+                *running = false;
+            }
+            if !matches!(step, Step::Stopped) || !self.read_ahead_wanted() {
+                return;
+            }
+            // The queue was resumed while this thread was leaving: take the slot back, unless another thread did.
+            let mut a = self.ahead.lock();
+            if a.running {
+                return;
+            }
+            a.running = true;
+        }
+    }
+
+    /// One pass of the read-ahead: wait for room, read one track, or find that there is nothing to do.
+    fn read_ahead_step(&self) -> Step {
+        if !self.read_ahead_wanted() {
+            return Step::Stopped;
+        }
+        let (ahead, budget) = self.read_ahead_limits();
+        let (count, held) = {
+            let a = self.ahead.lock();
+            (a.ready.len(), a.bytes)
+        };
+        if count >= ahead {
+            std::thread::sleep(READ_AHEAD_POLL);
+            return Step::Continue;
+        }
+        let Some(next) = self.reserve_next_read() else {
+            return Step::Idle; // nothing queued that is not already read ahead or held
+        };
+        if next.size > budget {
+            self.unreserve(next.id);
+            return Step::Idle;
+        }
+        if held + next.size > budget {
+            self.unreserve(next.id);
+            std::thread::sleep(READ_AHEAD_POLL);
+            return Step::Continue;
+        }
+        let data = self.read_whole(&next, budget - held);
+        self.finish_read(next.id, data, budget);
+        Step::Continue
+    }
+
+    /// The first queued track (in queue order) that is neither read ahead nor held; marks it busy.
+    fn reserve_next_read(&self) -> Option<NextRead> {
+        let mut a = self.ahead.lock();
+        let rows: Vec<(i64, String, String, i64)> = self
+            .ctx
+            .db
+            .read(|c| {
+                let mut st = c.prepare(
+                    "SELECT id, uri, uri_kind, size_bytes FROM tracks WHERE status = 'queued' ORDER BY queue_pos, id LIMIT 16",
+                )?;
+                let rows = st
+                    .query_map([], |r| {
+                        Ok((
+                            r.get::<_, i64>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, String>(2)?,
+                            r.get::<_, i64>(3)?,
+                        ))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                Ok(rows)
+            })
+            .ok()?;
+        let (id, uri, kind, size) = rows.into_iter().find(|r| !a.busy.contains(&r.0))?;
+        a.busy.insert(id);
+        Some(NextRead {
+            id,
+            uri,
+            kind,
+            size: size.max(0) as u64,
+        })
+    }
+
+    fn unreserve(&self, id: i64) {
+        self.ahead.lock().busy.remove(&id);
+    }
+
+    /// Whole file, or `None` when it cannot be read or is larger than `limit`; the worker reports errors itself.
+    fn read_whole(&self, next: &NextRead, limit: u64) -> Option<Arc<[u8]>> {
+        let kind = UriKind::parse(&next.kind).unwrap_or(UriKind::SafDoc);
+        if kind == UriKind::None {
+            return None;
+        }
+        let mut file = self.ctx.host.open_fd(&next.uri, kind).ok()?;
+        let mut bytes = Vec::new();
+        file.by_ref()
+            .take(limit.saturating_add(1))
+            .read_to_end(&mut bytes)
+            .ok()?;
+        ((bytes.len() as u64) <= limit).then(|| Arc::from(bytes))
+    }
+
+    /// Keeps the bytes if the track is still queued and they fit; otherwise frees the reservation.
+    fn finish_read(&self, id: i64, data: Option<Arc<[u8]>>, budget: u64) {
+        let still_queued = self
+            .ctx
+            .db
+            .read(|c| {
+                Ok(
+                    c.query_row("SELECT status FROM tracks WHERE id = ?1", [id], |r| {
+                        r.get::<_, String>(0)
+                    })
+                    .optional()?,
+                )
+            })
+            .ok()
+            .flatten()
+            .as_deref()
+            == Some("queued");
+        let mut a = self.ahead.lock();
+        match data {
+            Some(d) if still_queued && a.bytes + d.len() as u64 <= budget => {
+                a.bytes += d.len() as u64;
+                a.ready.push_back((id, d));
+            }
+            _ => {
+                a.busy.remove(&id);
+            }
+        }
+    }
+
+    /// Frees a track's reservation and its bytes once the worker that held them is done.
+    fn release_read_ahead(&self, id: i64, held: u64) {
+        let mut a = self.ahead.lock();
+        a.busy.remove(&id);
+        a.bytes = a.bytes.saturating_sub(held);
+    }
+
+    /// Drops a read-ahead copy of a track that a worker is about to read itself.
+    fn drop_ready(&self, id: i64) {
+        let mut a = self.ahead.lock();
+        let ReadAhead {
+            ready, busy, bytes, ..
+        } = &mut *a;
+        if let Some(pos) = ready.iter().position(|(rid, _)| *rid == id) {
+            if let Some((_, data)) = ready.remove(pos) {
+                *bytes = bytes.saturating_sub(data.len() as u64);
+            }
+            busy.remove(&id);
+        }
+    }
+
+    fn note_taken(&self) {
+        #[cfg(test)]
+        {
+            self.ahead.lock().taken += 1;
+        }
     }
 
     fn worker_main(self: Arc<Self>) {
@@ -492,20 +750,21 @@ impl CompileEngine {
             if self.q.lock().state != QState::Running {
                 break;
             }
-            let claimed = match self.claim_next() {
+            let (id, name, data) = match self.claim_next() {
                 Ok(Some(c)) => c,
                 _ => break,
             };
-            let (id, name) = claimed;
+            let held = data.as_ref().map_or(0, |d| d.len() as u64);
             self.q.lock().current.insert(id, (name, 0));
             self.ctx
                 .bus
                 .reliable("queue.item", json!({ "id": id, "status": "compiling" }));
             self.emit_state();
 
-            let outcome = catch_unwind(AssertUnwindSafe(|| self.compile_one(id)))
+            let outcome = catch_unwind(AssertUnwindSafe(|| self.compile_one(id, data)))
                 .unwrap_or(Outcome::Failed(ErrorCode::NativePanic));
             let outcome = self.settle(id, outcome);
+            self.release_read_ahead(id, held);
 
             {
                 let mut q = self.q.lock();
@@ -537,9 +796,42 @@ impl CompileEngine {
         self.worker_exit();
     }
 
-    /// Takes the next `queued` row (lowest `queue_pos`) and marks it `compiling`.
-    fn claim_next(&self) -> Result<Option<(i64, String)>> {
-        self.ctx.db.tx(|tx| {
+    /// Next track for a worker: a read-ahead one first (its bytes are already in RAM), otherwise the
+    /// queue head. Returns the id, its name and the bytes handed over (`None`: the worker reads the file).
+    fn claim_next(&self) -> Result<Option<Claimed>> {
+        loop {
+            let next = self.ahead.lock().ready.pop_front();
+            let Some((id, data)) = next else {
+                break;
+            };
+            let claimed: Option<String> = self
+                .ctx
+                .db
+                .tx(|tx| {
+                    let name: Option<String> = tx
+                        .query_row(
+                            "SELECT display_name FROM tracks WHERE id = ?1 AND status = 'queued'",
+                            [id],
+                            |r| r.get(0),
+                        )
+                        .optional()?;
+                    if name.is_some() {
+                        tx.execute("UPDATE tracks SET status = 'compiling' WHERE id = ?1", [id])?;
+                    }
+                    Ok(name)
+                })
+                .ok()
+                .flatten();
+            match claimed {
+                Some(name) => {
+                    self.note_taken();
+                    return Ok(Some((id, name, Some(data))));
+                }
+                // No longer queued (removed, cancelled, or taken meanwhile): give the bytes back.
+                None => self.release_read_ahead(id, data.len() as u64),
+            }
+        }
+        let row: Option<(i64, String)> = self.ctx.db.tx(|tx| {
             let row: Option<(i64, String)> = tx
                 .query_row("SELECT id, display_name FROM tracks WHERE status = 'queued' ORDER BY queue_pos, id LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?)))
                 .optional()?;
@@ -547,7 +839,11 @@ impl CompileEngine {
                 tx.execute("UPDATE tracks SET status = 'compiling' WHERE id = ?1", [id])?;
             }
             Ok(row)
-        })
+        })?;
+        Ok(row.map(|(id, name)| {
+            self.drop_ready(id);
+            (id, name, None)
+        }))
     }
 
     fn worker_exit(self: &Arc<Self>) {
@@ -716,7 +1012,7 @@ impl CompileEngine {
         }
     }
 
-    fn compile_one(self: &Arc<Self>, id: i64) -> Outcome {
+    fn compile_one(self: &Arc<Self>, id: i64, data: Option<Arc<[u8]>>) -> Outcome {
         let row: Option<(String, String, i64)> = self
             .ctx
             .db
@@ -754,16 +1050,26 @@ impl CompileEngine {
                 || me.item_cancel.lock().contains(&id)
         };
 
-        // 1. open
-        let mut file = match self.ctx.host.open_fd(&uri, kind) {
-            Ok(f) => f,
-            Err(e) => {
-                let e: ApiError = e.into();
-                let gone = matches!(e.code, ErrorCode::SourceMissing | ErrorCode::SourceDenied);
-                return self.fail(id, e.code, &e.message, gone);
+        // 1. open, or take the bytes that were read ahead
+        let (size, mut source): (u64, Box<dyn Source>) = match data {
+            Some(bytes) => (
+                bytes.len() as u64,
+                Box::new(Cursor::new(bytes)) as Box<dyn Source>,
+            ),
+            None => {
+                let file = match self.ctx.host.open_fd(&uri, kind) {
+                    Ok(f) => f,
+                    Err(e) => {
+                        let e: ApiError = e.into();
+                        let gone =
+                            matches!(e.code, ErrorCode::SourceMissing | ErrorCode::SourceDenied);
+                        return self.fail(id, e.code, &e.message, gone);
+                    }
+                };
+                let size = file.metadata().map(|m| m.len()).unwrap_or(db_size as u64);
+                (size, Box::new(file) as Box<dyn Source>)
             }
         };
-        let size = file.metadata().map(|m| m.len()).unwrap_or(db_size as u64);
         if size as i64 != db_size {
             let _ = self.ctx.db.write(|c| {
                 c.execute(
@@ -778,7 +1084,7 @@ impl CompileEngine {
         }
 
         // 2. hash pass, then duplicate check
-        let hash = match hash_reader(&mut file) {
+        let hash = match hash_reader(&mut source) {
             Ok((h, _)) => h,
             Err(e) => {
                 let e: ApiError = e.into();
@@ -806,9 +1112,9 @@ impl CompileEngine {
             };
         }
         // Rewind; a provider that cannot seek is reopened (a new stream) instead of hashing while decoding.
-        if file.rewind().is_err() {
-            file = match self.ctx.host.open_fd(&uri, kind) {
-                Ok(f) => f,
+        if source.rewind().is_err() {
+            source = match self.ctx.host.open_fd(&uri, kind) {
+                Ok(f) => Box::new(f) as Box<dyn Source>,
                 Err(e) => {
                     let e: ApiError = e.into();
                     return self.fail(id, e.code, &e.message, false);
@@ -834,7 +1140,7 @@ impl CompileEngine {
                     }
                     me.ctx.bus.latest_throttled("queue.progress", json!({ "id": id, "pct": pct, "elapsed_ms": started.elapsed().as_millis() as i64 }));
                 };
-                let r = me.ctx.decoder.compile(file, size, &cancelled, &mut progress);
+                let r = me.ctx.decoder.compile(source, size, &cancelled, &mut progress);
                 let _ = tx.send(r);
             });
             if spawned.is_err() {
@@ -1022,6 +1328,129 @@ pub fn recover_on_start(ctx: &Ctx) -> Result<usize> {
 mod tests {
     use super::*;
     use crate::engine::test_support::{TestEngine, TestFile};
+
+    impl CompileEngine {
+        /// Bytes the read-ahead queue holds (waiting tracks plus those a worker still has).
+        fn read_ahead_bytes(&self) -> u64 {
+            self.ahead.lock().bytes
+        }
+
+        /// Tracks a worker took from the read-ahead queue.
+        fn read_ahead_taken(&self) -> u64 {
+            self.ahead.lock().taken
+        }
+    }
+
+    fn queue_state(e: &TestEngine) -> Value {
+        e.call("queue.state", json!({})).unwrap()["state"].clone()
+    }
+
+    #[test]
+    fn read_ahead_hands_tracks_to_the_workers_and_gives_the_bytes_back() {
+        let e = TestEngine::new();
+        let ids = e.import_files(&[
+            ("a.mp3", TestFile::Music(1)),
+            ("b.mp3", TestFile::Music(2)),
+            ("c.mp3", TestFile::Music(3)),
+            ("d.mp3", TestFile::Music(4)),
+        ]);
+        e.call("queue.add", json!({"selection": {"ids": ids}}))
+            .unwrap();
+        e.call("queue.start", json!({})).unwrap();
+        e.wait_queue_idle();
+        for id in &ids {
+            let t = e.call("library.get", json!({"id": id})).unwrap();
+            assert_eq!(t["track"]["status"], "compiled", "{t}");
+        }
+        assert!(
+            e.engine.compile.read_ahead_taken() >= 1,
+            "a worker used a track that was already in RAM"
+        );
+        e.wait_until(|| e.engine.compile.read_ahead_bytes() == 0);
+    }
+
+    #[test]
+    fn four_workers_with_read_ahead_compile_each_track_once() {
+        let e = TestEngine::new();
+        e.call("settings.set", json!({"patch": {"compile.concurrency": 4}}))
+            .unwrap();
+        let ids = e.import_files(&[
+            ("a.mp3", TestFile::Music(1)),
+            ("b.mp3", TestFile::Music(2)),
+            ("c.mp3", TestFile::Music(3)),
+            ("d.mp3", TestFile::Music(4)),
+            ("e.mp3", TestFile::Music(5)),
+            ("f.mp3", TestFile::Music(6)),
+        ]);
+        e.call("queue.add", json!({"selection": {"ids": ids}}))
+            .unwrap();
+        e.call("queue.start", json!({})).unwrap();
+        e.wait_queue_idle();
+        let stats = e.call("library.stats", json!({})).unwrap();
+        assert_eq!(stats["by_status"]["compiled"], 6, "{stats}");
+        let fin = e
+            .events()
+            .into_iter()
+            .filter(|x| x["event"] == "queue.finished")
+            .count();
+        assert_eq!(fin, 1, "the run finishes once");
+        e.wait_until(|| e.engine.compile.read_ahead_bytes() == 0);
+    }
+
+    #[test]
+    fn pause_gives_the_read_ahead_bytes_back() {
+        let e = TestEngine::new();
+        let ids = e.import_files(&[
+            ("a.mp3", TestFile::Music(1)),
+            ("b.mp3", TestFile::Music(2)),
+            ("c.mp3", TestFile::Music(3)),
+            ("d.mp3", TestFile::Music(4)),
+        ]);
+        e.call("queue.add", json!({"selection": {"ids": ids}}))
+            .unwrap();
+        e.call("queue.start", json!({})).unwrap();
+        e.call("queue.pause", json!({})).unwrap();
+        e.wait_until(|| {
+            let s = queue_state(&e);
+            (s == "paused" || s == "idle") && e.engine.compile.read_ahead_bytes() == 0
+        });
+        if queue_state(&e) == "paused" {
+            e.call("queue.resume", json!({})).unwrap();
+        }
+        e.wait_queue_idle();
+        assert_eq!(
+            e.call("library.stats", json!({})).unwrap()["by_status"]["compiled"],
+            4
+        );
+        e.wait_until(|| e.engine.compile.read_ahead_bytes() == 0);
+    }
+
+    #[test]
+    fn cancel_gives_the_read_ahead_bytes_back_and_restores_statuses() {
+        let e = TestEngine::new();
+        let ids = e.import_files(&[
+            ("slow.mp3", TestFile::Slow),
+            ("b.mp3", TestFile::Music(2)),
+            ("c.mp3", TestFile::Music(3)),
+            ("d.mp3", TestFile::Music(4)),
+        ]);
+        e.call("queue.add", json!({"selection": {"ids": ids}}))
+            .unwrap();
+        e.call("queue.start", json!({})).unwrap();
+        e.wait_until(|| {
+            e.call("queue.state", json!({})).unwrap()["current"]["id"] == json!(ids[0])
+                && e.engine.compile.read_ahead_bytes() > 0
+        });
+        e.call("queue.cancel", json!({})).unwrap();
+        e.wait_queue_idle();
+        for id in &ids {
+            assert_eq!(
+                e.call("library.get", json!({"id": id})).unwrap()["track"]["status"],
+                "new"
+            );
+        }
+        e.wait_until(|| e.engine.compile.read_ahead_bytes() == 0);
+    }
 
     fn queue_all(e: &TestEngine) -> Vec<i64> {
         let ids = e.import_files(&[

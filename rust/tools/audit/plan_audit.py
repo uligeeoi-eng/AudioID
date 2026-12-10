@@ -19,9 +19,13 @@ def rows(lo, hi, ncols):
 # user table ends at the line before the 8.3a header; find headers
 hdr = [i for i,l in enumerate(lines) if l.startswith('|---')]
 P(f'table separators at lines: {[h+1 for h in hdr if h>330]}')
-user = rows(340, 405, 4)
-internal = rows(405, 420, 3)
-events = rows(420, 446, 3)
+def at(prefix):
+    # first line starting with `prefix` (the section headers move when 00_COMMON grows)
+    return next(i for i, l in enumerate(lines) if l.startswith(prefix))
+h83, h83a, h84, h85 = at('### 8.3 '), at('### 8.3a '), at('### 8.4 '), at('### 8.5 ')
+user = rows(h83 - 20, h83a, 4)
+internal = rows(h83a, h84, 3)
+events = rows(h84, h85, 3)
 P(f'user-facing command rows: {len(user)}; internal (8.3a): {len(internal)}; events: {len(events)}')
 
 api = (core/'api/mod.rs').read_text(encoding='utf-8')

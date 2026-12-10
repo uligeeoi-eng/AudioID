@@ -391,6 +391,7 @@ pub(crate) mod test_support {
 
     use super::*;
     use crate::decode::{compile_pcm, CompileResult};
+    use crate::engine::compile::Source;
     use crate::host::fs::FsHost;
     use crate::synth::synth_track;
     use std::fs::File;
@@ -419,13 +420,13 @@ pub(crate) mod test_support {
 
         fn compile(
             &self,
-            mut file: File,
+            mut input: Box<dyn Source>,
             _len: u64,
             cancelled: &dyn Fn() -> bool,
             progress: &mut dyn FnMut(u64),
         ) -> Result<CompileResult> {
             let mut bytes = Vec::new();
-            file.read_to_end(&mut bytes)?;
+            input.read_to_end(&mut bytes)?;
             if bytes.starts_with(b"PANIC") {
                 panic!("test decoder panic");
             }

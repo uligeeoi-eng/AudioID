@@ -17,7 +17,13 @@ use crate::fp::{Fingerprinter, FpConfig, FpMode};
 use crate::index::PostingSource;
 use crate::matcher::repeat_guard::{RepeatGuard, Verdict};
 use crate::matcher::{Match, Matcher};
-use crate::params::{eval_interval_ms, preset, Sensitivity, HOP, MIC_RATE, MIN_LISTEN_MS, SR_FP};
+use crate::params::{
+    eval_interval_ms, preset, Custom, Preset, Sensitivity, EVAL_MS_MAX, EVAL_MS_MIN, HOP, MIC_RATE,
+    MIN_LISTEN_MS, SR_FP,
+};
+
+/// Microphone samples in one fingerprint frame; the smallest useful evaluation step.
+const FRAME_SAMPLES: usize = HOP * (MIC_RATE / SR_FP) as usize;
 use crate::util::Shared;
 
 /// `|x| >= 0.99` of full scale counts as clipped.
@@ -70,6 +76,10 @@ pub struct ListenSettings {
     pub window_s: u32,
     pub pause_s: u32,
     pub sensitivity: Sensitivity,
+    /// Used when `sensitivity` is `Custom`.
+    pub custom: Custom,
+    /// Voting threads (1 = the listening thread only).
+    pub threads: u32,
     pub repeat_guard: bool,
     pub repeat_min_gap_s: u32,
     /// Takes effect at the next session start only.
@@ -83,6 +93,8 @@ impl Default for ListenSettings {
             window_s: 10,
             pause_s: 5,
             sensitivity: Sensitivity::Balanced,
+            custom: Custom::default(),
+            threads: 1,
             repeat_guard: true,
             repeat_min_gap_s: 15,
             energy_gate: true,
@@ -98,7 +110,22 @@ impl ListenSettings {
         self.pause_s = self.pause_s.min(600);
         self.repeat_min_gap_s = self.repeat_min_gap_s.clamp(5, 120);
         self.auto_stop_min = self.auto_stop_min.min(1440);
+        self.threads = self.threads.clamp(1, 4);
+        self.custom.eval_ms = self.custom.eval_ms.clamp(EVAL_MS_MIN, EVAL_MS_MAX);
+        self.custom.preset.min_votes = self.custom.preset.min_votes.clamp(4, 80);
+        self.custom.preset.ratio = self.custom.preset.ratio.clamp(1.0, 6.0);
+        self.custom.preset.min_span_ms = self.custom.preset.min_span_ms.clamp(500, 8000);
+        self.custom.preset.min_buckets = self.custom.preset.min_buckets.clamp(1, 8);
+        self.custom.preset.confirmations = self.custom.preset.confirmations.clamp(1, 5);
         self
+    }
+
+    /// Thresholds and evaluation interval (ms of audio) for the chosen sensitivity.
+    pub fn tuning(&self) -> (Preset, u32) {
+        match self.sensitivity {
+            Sensitivity::Custom => (self.custom.preset, self.custom.eval_ms),
+            s => (preset(s), eval_interval_ms(s)),
+        }
     }
 
     /// Length of the voting window in query frames.
@@ -208,7 +235,7 @@ impl ListenEngine {
             mode: FpMode::Query,
             energy_gate: s.energy_gate,
         })?;
-        let matcher = Matcher::new(index.clone(), preset(s.sensitivity), s.window_frames());
+        let matcher = Matcher::new(index.clone(), s.tuning().0, s.window_frames());
         Ok(Self {
             settings,
             tx,
@@ -341,28 +368,42 @@ impl ListenEngine {
         self.track_quality(pcm);
         self.track_level();
 
-        self.hashes.clear();
-        self.fp.push(&self.f32buf, &mut self.hashes);
-        self.matcher.add_hashes(&self.hashes);
-        self.listened_samples += pcm.len() as u64;
-        self.eval_acc += pcm.len() as u64;
-
-        let eval_samples = MIC_RATE as u64 * eval_interval_ms(settings.sensitivity) as u64 / 1000;
-        if self.eval_acc < eval_samples {
-            return Directive::None;
-        }
-        self.eval_acc %= eval_samples;
-
-        self.apply_pending_index();
-        self.matcher
-            .set_params(preset(settings.sensitivity), settings.window_frames());
+        // Feed the block in pieces of one evaluation interval (at least one frame), so intervals
+        // shorter than a microphone block really evaluate between its pieces.
+        let (tuning, eval_ms) = settings.tuning();
+        let eval_samples = (MIC_RATE as u64 * eval_ms as u64 / 1000).max(1);
+        let piece = (eval_samples as usize).max(FRAME_SAMPLES);
         let mut directive = Directive::None;
-        if self.listened_ms() >= MIN_LISTEN_MS as u64 {
-            if let Some(m) = self.matcher.evaluate(self.fp.frames() as u32) {
-                directive = self.on_match(m, now_ms, &settings);
+        let mut evaluated = false;
+        let mut start = 0;
+        while start < self.f32buf.len() {
+            let end = (start + piece).min(self.f32buf.len());
+            let n = (end - start) as u64;
+            self.hashes.clear();
+            self.fp.push(&self.f32buf[start..end], &mut self.hashes);
+            self.matcher.add_hashes(&self.hashes);
+            self.listened_samples += n;
+            self.eval_acc += n;
+            start = end;
+            if self.eval_acc < eval_samples {
+                continue;
+            }
+            self.eval_acc %= eval_samples;
+
+            self.apply_pending_index();
+            self.matcher.set_params(tuning, settings.window_frames());
+            self.matcher.set_threads(settings.threads);
+            evaluated = true;
+            if self.listened_ms() >= MIN_LISTEN_MS as u64 {
+                if let Some(m) = self.matcher.evaluate(self.fp.frames() as u32) {
+                    directive = self.on_match(m, now_ms, &settings);
+                }
+            }
+            if self.phase != Phase::Listening || !matches!(directive, Directive::None) {
+                break; // the rest of the block belongs to the cooldown or the stop
             }
         }
-        if self.phase == Phase::Listening {
+        if self.phase == Phase::Listening && evaluated {
             self.emit_state();
         }
         directive
@@ -896,5 +937,74 @@ mod tests {
             (8, 600, 5, 1440)
         );
         assert_eq!(ListenSettings::default().window_frames(), 430);
+    }
+
+    /// Seconds of audio before the first match, for the given settings.
+    fn seconds_to_match(settings: ListenSettings) -> f32 {
+        let (mut h, sig) = harness(None, settings);
+        let d = h.feed_until_directive(clip(&sig[1], 5.0, 25.0));
+        assert_eq!(d, Some(Directive::MicOff), "no match within 20 s of audio");
+        assert_eq!(h.matches()[0].track_id, 2);
+        (h.directives[0].0 - 1_000) as f32 / 1000.0
+    }
+
+    #[test]
+    fn custom_with_balanced_values_behaves_like_balanced() {
+        let custom = ListenSettings {
+            sensitivity: Sensitivity::Custom,
+            ..ListenSettings::default()
+        };
+        assert_eq!(
+            seconds_to_match(custom),
+            seconds_to_match(ListenSettings::default())
+        );
+    }
+
+    #[test]
+    fn a_shorter_custom_interval_evaluates_between_microphone_blocks_and_matches_sooner() {
+        let at = |eval_ms: u32| {
+            seconds_to_match(ListenSettings {
+                sensitivity: Sensitivity::Custom,
+                custom: Custom {
+                    eval_ms,
+                    ..Custom::default()
+                },
+                ..ListenSettings::default()
+            })
+        };
+        let (slow, fast) = (at(500), at(EVAL_MS_MIN));
+        assert!(fast < slow, "{fast} s at 23 ms, {slow} s at 500 ms");
+    }
+
+    #[test]
+    fn the_thread_count_does_not_change_when_a_track_is_recognised() {
+        let at = |threads: u32| {
+            seconds_to_match(ListenSettings {
+                threads,
+                ..ListenSettings::default()
+            })
+        };
+        assert_eq!(at(1), at(4));
+    }
+
+    #[test]
+    fn custom_values_are_clamped_and_tuning_follows_the_sensitivity() {
+        let mut s = ListenSettings {
+            sensitivity: Sensitivity::Custom,
+            threads: 99,
+            ..ListenSettings::default()
+        };
+        s.custom.eval_ms = 1;
+        s.custom.preset.confirmations = 0;
+        s.custom.preset.ratio = 99.0;
+        let s = s.clamped();
+        assert_eq!(s.threads, 4);
+        let (p, ms) = s.tuning();
+        assert_eq!((ms, p.confirmations, p.ratio), (EVAL_MS_MIN, 1, 6.0));
+        let strict = ListenSettings {
+            sensitivity: Sensitivity::Strict,
+            ..ListenSettings::default()
+        };
+        assert_eq!(strict.tuning(), (preset(Sensitivity::Strict), 1000));
     }
 }

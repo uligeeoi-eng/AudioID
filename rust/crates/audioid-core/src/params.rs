@@ -61,6 +61,8 @@ pub enum Sensitivity {
     Strict,
     Balanced,
     Sensitive,
+    /// The user's own thresholds (`Custom`); see `ListenSettings::tuning`.
+    Custom,
 }
 
 impl Sensitivity {
@@ -69,6 +71,7 @@ impl Sensitivity {
             Self::Strict => "strict",
             Self::Balanced => "balanced",
             Self::Sensitive => "sensitive",
+            Self::Custom => "custom",
         }
     }
 
@@ -77,6 +80,7 @@ impl Sensitivity {
             "strict" => Some(Self::Strict),
             "balanced" => Some(Self::Balanced),
             "sensitive" => Some(Self::Sensitive),
+            "custom" => Some(Self::Custom),
             _ => None,
         }
     }
@@ -88,6 +92,30 @@ pub const fn eval_interval_ms(s: Sensitivity) -> u32 {
     match s {
         Sensitivity::Strict => 1000,
         Sensitivity::Balanced | Sensitivity::Sensitive => 500,
+        // Placeholder: `Custom` takes its interval from `Custom::eval_ms`.
+        Sensitivity::Custom => 500,
+    }
+}
+
+/// One fingerprint frame (`HOP / SR_FP`) in ms: new hashes appear once per frame, so evaluating
+/// more often than this cannot change the result.
+pub const EVAL_MS_MIN: u32 = 23;
+pub const EVAL_MS_MAX: u32 = 2000;
+
+/// The user's own recognition tuning (`listen.custom.*`), applied when the sensitivity is `custom`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Custom {
+    pub eval_ms: u32,
+    pub preset: Preset,
+}
+
+impl Default for Custom {
+    /// Starts from `balanced`.
+    fn default() -> Self {
+        Self {
+            eval_ms: eval_interval_ms(Sensitivity::Balanced),
+            preset: preset(Sensitivity::Balanced),
+        }
     }
 }
 
@@ -125,6 +153,14 @@ pub const fn preset(s: Sensitivity) -> Preset {
             ratio: 2.0,
             min_span_ms: 2000,
             min_buckets: 2,
+            confirmations: 2,
+        },
+        // Placeholder: `Custom` takes its thresholds from `Custom::preset`.
+        Sensitivity::Custom => Preset {
+            min_votes: 14,
+            ratio: 2.5,
+            min_span_ms: 3000,
+            min_buckets: 3,
             confirmations: 2,
         },
     }

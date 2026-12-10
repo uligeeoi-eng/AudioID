@@ -8,7 +8,8 @@ use std::time::Instant;
 use anyhow::{bail, Context, Result};
 use audioid_core::engine::listen::ListenSettings;
 use audioid_core::fp::{Fingerprinter, FpConfig, FpMode};
-use audioid_core::params::MIC_RATE;
+use audioid_core::matcher::Matcher;
+use audioid_core::params::{preset, Sensitivity, MIC_RATE};
 use audioid_core::synth::Lcg;
 use serde_json::{json, Value};
 
@@ -176,6 +177,76 @@ pub fn bench(lib_root: &Path) -> Result<()> {
     println!("push(100ms)  p50 {:.2} ms  p95 {:.2} ms  max {:.2} ms  (budget: p95 <= 20 ms with evaluation)", pct(&times, 0.5), pct(&times, 0.95), times.last().copied().unwrap_or(0.0));
     if let Some(kb) = rss_kb() {
         println!("memory       RSS {:.1} MiB", kb as f64 / 1024.0);
+    }
+    lib.engine.shutdown();
+    Ok(())
+}
+
+/// Stage 0 of docs/ROADMAP_SPEED_MEMORY.md: how much one `Matcher::evaluate` costs, with the
+/// fingerprinter and the vote ring fed frame by frame, at several evaluation intervals.
+pub fn bench_eval(lib_root: &Path) -> Result<()> {
+    const FRAME: usize = (MIC_RATE as usize / 11_025) * 256; // one fingerprint frame of mic samples
+    let lib = Lib::open(lib_root)?;
+    let first = lib
+        .tracks()?
+        .into_iter()
+        .find_map(|t| t.src)
+        .context("the library has no track with a source file; run `compile`")?;
+    let known = load(Path::new(&first))?.at_rate(MIC_RATE)?;
+    let other = audioid_core::synth::synth_track(987_654, 40.0, MIC_RATE);
+    let (index, _) = lib.index_snapshot()?;
+    println!(
+        "clip      interval window thr  votes   p50 ms   p95 ms   max ms   CPU share of real time"
+    );
+    for (label, mic) in [("known", &known[..]), ("unknown", &other[..])] {
+        let clip = &mic[..mic.len().min(MIC_RATE as usize * 40)];
+        for (every, threads, window) in [
+            (1u32, 1u32, 430u32),
+            (1, 4, 430),
+            (4, 1, 430),
+            (22, 1, 430),
+            (1, 1, 2584),
+            (1, 2, 2584),
+            (1, 4, 2584),
+        ] {
+            let mut fp = Fingerprinter::new(FpConfig {
+                src_rate: MIC_RATE,
+                mode: FpMode::Query,
+                energy_gate: true,
+            })?;
+            let mut m = Matcher::new(index.clone(), preset(Sensitivity::Balanced), window);
+            m.set_threads(threads);
+            let (mut hashes, mut times) = (Vec::new(), Vec::new());
+            let mut votes = 0usize;
+            let mut since = 0;
+            for chunk in clip.chunks(FRAME) {
+                hashes.clear();
+                fp.push(chunk, &mut hashes);
+                m.add_hashes(&hashes);
+                since += 1;
+                if since >= every {
+                    since = 0;
+                    votes = votes.max(m.vote_count());
+                    let t = Instant::now();
+                    let _ = m.evaluate(fp.frames() as u32);
+                    times.push(t.elapsed().as_secs_f64() * 1000.0);
+                }
+            }
+            let secs = clip.len() as f64 / MIC_RATE as f64;
+            let total: f64 = times.iter().sum();
+            times.sort_by(|a, b| a.total_cmp(b));
+            println!(
+                "{label:<9} {:>6.0} ms {:>5} s {:>3} {:>7} {:>8.3} {:>8.3} {:>8.3}   {:.3} %",
+                every as f64 * 23.2,
+                window as f64 * 23.2 / 1000.0,
+                threads,
+                votes,
+                pct(&times, 0.5),
+                pct(&times, 0.95),
+                times.last().copied().unwrap_or(0.0),
+                total / 10.0 / secs
+            );
+        }
     }
     lib.engine.shutdown();
     Ok(())

@@ -46,6 +46,23 @@ pub fn worker_slots(limit_mb: u64, wanted: usize) -> usize {
     ((limit_mb / JOB_MB) as usize).min(wanted).max(1)
 }
 
+/// Bytes the read-ahead queue may hold: the limit minus the working set of the workers that run.
+pub fn read_ahead_budget(limit_mb: u64, workers: usize) -> u64 {
+    limit_mb.saturating_sub(workers as u64 * JOB_MB) * 1024 * 1024
+}
+
+#[cfg(test)]
+mod read_ahead_tests {
+    use super::*;
+
+    #[test]
+    fn read_ahead_gets_what_the_workers_do_not_need() {
+        assert_eq!(read_ahead_budget(512, 4), (512 - 160) * 1024 * 1024);
+        assert_eq!(read_ahead_budget(256, 1), (256 - 40) * 1024 * 1024);
+        assert_eq!(read_ahead_budget(100, 4), 0, "never underflows");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -53,7 +53,7 @@ import com.audioid.app.ui.theme.ThemeMode
 import com.audioid.app.ui.theme.Ui
 import kotlin.math.roundToInt
 
-private val SENS = listOf("strict", "balanced", "sensitive")
+private val SENS = listOf("strict", "balanced", "sensitive", "custom")
 
 /** `listen.repeat_min_gap_s` moves in 5 s steps (core range 5..120). */
 private const val REPEAT_GAP_STEP_S = 5
@@ -71,6 +71,7 @@ private const val AUTO_STOP_DEFAULT_MIN = 60
 private const val HISTORY_STEP = 1000
 private const val HISTORY_SLIDER_MAX = 20000
 private const val MEMORY_MANUAL_DEFAULT_MB = 512
+private const val CUSTOM_SPAN_STEP_MS = 100
 
 /** Core floor and step for `memory.limit_mb` (memory.rs): the slider moves only on these values. */
 private const val MEMORY_FLOOR_MB = 256
@@ -103,10 +104,11 @@ fun SettingsScreen(store: AppStore, vm: SettingsViewModel) {
                 ) { vm.set(SettingKeys.PAUSE_S, it) }
                 SegRow(
                     stringResource(R.string.setting_sensitivity),
-                    listOf(stringResource(R.string.sens_strict), stringResource(R.string.sens_balanced), stringResource(R.string.sens_sensitive)),
+                    listOf(stringResource(R.string.sens_strict), stringResource(R.string.sens_balanced), stringResource(R.string.sens_sensitive), stringResource(R.string.sens_custom)),
                     SENS.indexOf(s.str(SettingKeys.SENSITIVITY, "balanced")).coerceAtLeast(0),
-                    hint = stringResource(listOf(R.string.sens_hint_strict, R.string.sens_hint_balanced, R.string.sens_hint_sensitive)[SENS.indexOf(s.str(SettingKeys.SENSITIVITY, "balanced")).coerceAtLeast(0)]),
+                    hint = stringResource(listOf(R.string.sens_hint_strict, R.string.sens_hint_balanced, R.string.sens_hint_sensitive, R.string.sens_hint_custom)[SENS.indexOf(s.str(SettingKeys.SENSITIVITY, "balanced")).coerceAtLeast(0)]),
                 ) { vm.set(SettingKeys.SENSITIVITY, SENS[it]) }
+                if (s.str(SettingKeys.SENSITIVITY, "balanced") == "custom") CustomTuning(s, vm)
                 SwitchRow(stringResource(R.string.setting_repeat_guard), s.bool(SettingKeys.REPEAT_GUARD, true)) { vm.set(SettingKeys.REPEAT_GUARD, it) }
                 if (s.bool(SettingKeys.REPEAT_GUARD, true)) {
                     val gap = s.range(SettingKeys.REPEAT_MIN_GAP_S, 5, 120)
@@ -124,6 +126,12 @@ fun SettingsScreen(store: AppStore, vm: SettingsViewModel) {
                     stringResource(R.string.unit_min), step = AUTO_STOP_STEP_MIN,
                 ) { vm.set(SettingKeys.AUTO_STOP_MIN, it) }
                 SwitchRow(stringResource(R.string.setting_energy_gate), s.bool(SettingKeys.ENERGY_GATE, true)) { vm.set(SettingKeys.ENERGY_GATE, it) }
+                val th = s.range(SettingKeys.LISTEN_THREADS, 1, 4)
+                if (th.max > th.min) {
+                    SliderRow(stringResource(R.string.setting_listen_threads), s.int(SettingKeys.LISTEN_THREADS, 1), th.min, th.max, "") { vm.set(SettingKeys.LISTEN_THREADS, it) }
+                    if (s.int(SettingKeys.LISTEN_THREADS, 1) > 1) Mut(stringResource(R.string.setting_listen_threads_hint), Modifier.padding(bottom = 8.dp))
+                }
+                IndexRamRow(s, vm)
             }
 
             Group(R.string.settings_group_compile) {
@@ -261,6 +269,50 @@ private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
     Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 52.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Txt(label, Modifier.weight(1f))
         AudioSwitch(checked, label, onChange)
+    }
+}
+
+/** Sliders of the `custom` sensitivity: every threshold the presets set, within the core's ranges. */
+@Composable
+private fun CustomTuning(s: SettingsState, vm: SettingsViewModel) {
+    val ev = s.range(SettingKeys.CUSTOM_EVAL_MS, 23, 2000)
+    SliderRow(stringResource(R.string.custom_eval), s.int(SettingKeys.CUSTOM_EVAL_MS, 500), ev.min, ev.max, stringResource(R.string.unit_ms)) { vm.set(SettingKeys.CUSTOM_EVAL_MS, it) }
+    val votes = s.range(SettingKeys.CUSTOM_MIN_VOTES, 4, 80)
+    SliderRow(stringResource(R.string.custom_votes), s.int(SettingKeys.CUSTOM_MIN_VOTES, 14), votes.min, votes.max, "") { vm.set(SettingKeys.CUSTOM_MIN_VOTES, it) }
+    val ratio = s.range(SettingKeys.CUSTOM_RATIO_X10, 10, 60)
+    SliderRow(
+        stringResource(R.string.custom_ratio), s.int(SettingKeys.CUSTOM_RATIO_X10, 25), ratio.min, ratio.max, "",
+        display = { "${it / 10},${it % 10}×" },
+    ) { vm.set(SettingKeys.CUSTOM_RATIO_X10, it) }
+    val span = s.range(SettingKeys.CUSTOM_MIN_SPAN_MS, 500, 8000)
+    SliderRow(
+        stringResource(R.string.custom_span), s.int(SettingKeys.CUSTOM_MIN_SPAN_MS, 3000), span.min, span.max,
+        stringResource(R.string.unit_ms), step = CUSTOM_SPAN_STEP_MS,
+    ) { vm.set(SettingKeys.CUSTOM_MIN_SPAN_MS, it) }
+    val buckets = s.range(SettingKeys.CUSTOM_MIN_BUCKETS, 1, 8)
+    SliderRow(stringResource(R.string.custom_buckets), s.int(SettingKeys.CUSTOM_MIN_BUCKETS, 3), buckets.min, buckets.max, "") { vm.set(SettingKeys.CUSTOM_MIN_BUCKETS, it) }
+    val confirmations = s.range(SettingKeys.CUSTOM_CONFIRMATIONS, 1, 5)
+    SliderRow(stringResource(R.string.custom_confirmations), s.int(SettingKeys.CUSTOM_CONFIRMATIONS, 2), confirmations.min, confirmations.max, "") { vm.set(SettingKeys.CUSTOM_CONFIRMATIONS, it) }
+    Mut(stringResource(R.string.custom_hint), Modifier.padding(bottom = 8.dp))
+}
+
+/** Switch plus slider for `listen.index_ram_mb` (same floor, step and device ceiling as the compile memory limit). */
+@Composable
+private fun IndexRamRow(s: SettingsState, vm: SettingsViewModel) {
+    val r = s.range(SettingKeys.INDEX_RAM, 0, MEMORY_DEFAULT_CEILING_MB)
+    val top = if (r.max < MEMORY_FLOOR_MB) 0 else MEMORY_FLOOR_MB + (r.max - MEMORY_FLOOR_MB) / MEMORY_STEP_MB * MEMORY_STEP_MB
+    if (top <= MEMORY_FLOOR_MB) return
+    val limit = s.int(SettingKeys.INDEX_RAM, 0)
+    val last = rememberLastValue(limit, limit > 0, minOf(MEMORY_MANUAL_DEFAULT_MB, top))
+    SwitchRow(stringResource(R.string.setting_index_ram), limit == 0) { vm.set(SettingKeys.INDEX_RAM, if (it) 0 else last.value) }
+    if (limit == 0) {
+        Mut(stringResource(R.string.setting_index_ram_hint_auto), Modifier.padding(bottom = 8.dp))
+    } else {
+        SliderRow(
+            stringResource(R.string.setting_index_ram_limit), limit, MEMORY_FLOOR_MB, top,
+            stringResource(R.string.unit_mb), step = MEMORY_STEP_MB,
+        ) { vm.set(SettingKeys.INDEX_RAM, it) }
+        Mut(stringResource(R.string.setting_index_ram_hint), Modifier.padding(bottom = 8.dp))
     }
 }
 
