@@ -10,7 +10,7 @@ use std::sync::Arc;
 use anyhow::{bail, Result};
 use audioid_core::ctx::EngineConfig;
 use audioid_core::decode::{compile_mp3, compile_pcm, probe_duration_ms, CompileResult};
-use audioid_core::engine::compile::Decoder;
+use audioid_core::engine::compile::{Decoder, Source};
 use audioid_core::engine::Engine;
 use audioid_core::error::{ApiError, ErrorCode, Result as CoreResult};
 use audioid_core::host::fs::FsHost;
@@ -22,7 +22,7 @@ use crate::audio::wav_from_reader;
 /// MP3 as in the app; WAV (synthetic corpus, CI) through the same fingerprint code.
 pub struct CliDecoder;
 
-fn is_wav(file: &mut File) -> bool {
+fn is_wav<R: Read + Seek>(file: &mut R) -> bool {
     let mut magic = [0u8; 4];
     let ok = file.read_exact(&mut magic).is_ok() && &magic == b"RIFF";
     let _ = file.seek(SeekFrom::Start(0));
@@ -45,7 +45,7 @@ impl Decoder for CliDecoder {
 
     fn compile(
         &self,
-        mut file: File,
+        mut file: Box<dyn Source>,
         byte_len: u64,
         cancelled: &dyn Fn() -> bool,
         progress: &mut dyn FnMut(u64),
