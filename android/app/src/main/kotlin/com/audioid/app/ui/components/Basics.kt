@@ -92,8 +92,8 @@ fun Mut(text: String, modifier: Modifier = Modifier, color: Color = Ui.c.t2, ali
 @Composable
 fun SectionTitle(text: String) {
     Text(
-        text = text, color = Ui.c.t2, fontSize = 13.sp, fontWeight = FontWeight.Medium,
-        modifier = Modifier.padding(start = 4.dp, top = 24.dp, bottom = 8.dp).semantics { heading() },
+        text = text, color = Ui.c.tx, fontSize = 20.sp, fontWeight = FontWeight.Medium,
+        modifier = Modifier.padding(start = 4.dp, top = 28.dp, bottom = 10.dp).semantics { heading() },
     )
 }
 

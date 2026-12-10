@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -38,6 +40,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -104,88 +107,100 @@ fun ListenScreen(
                 skipWarnings = if (active) DEGRADED_CODES else setOf("W_MIC_SILENCED", "W_MIC_CLIPPING"),
             )
         }
-        Column(
-            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 56.dp, bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Stage(store, run, busy || transitional) { vm.toggle() }
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            // The button sits at the exact centre of this area and never moves. Everything else lives in the space
+            // under it: details scroll there, the state title is pinned just above the navigation bar.
+            val free = (maxHeight / 2 - STAGE_HEIGHT / 2 - 8.dp).coerceAtLeast(0.dp)
+            Box(Modifier.align(Alignment.Center)) { Stage(store, run, busy || transitional) { vm.toggle() } }
 
-            Column(Modifier.padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                val title = when (run) {
-                    ListenRun.Idle -> stringResource(R.string.listen_idle)
-                    ListenRun.Preparing -> stringResource(R.string.listen_preparing)
-                    ListenRun.Listening -> stringResource(R.string.listen_listening)
-                    ListenRun.Cooldown -> stringResource(R.string.listen_cooldown_label)
-                    ListenRun.Stopping -> stringResource(R.string.listen_stopping)
-                    ListenRun.Error -> stringResource(R.string.listen_error)
-                }
-                Txt(title, size = 26.sp, weight = FontWeight.SemiBold, align = TextAlign.Center)
-                if (run == ListenRun.Cooldown) Countdown(state.listen.pauseLeftMs ?: 0L)
-                if (run == ListenRun.Error && state.listen.errorCode != null) Mut(t.error(state.listen.errorCode!!), Modifier.padding(top = 4.dp), color = Ui.c.er, align = TextAlign.Center)
-            }
+            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(free)) {
+                Column(
+                    Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    if (run == ListenRun.Preparing) IndexBar(store)
 
-            if (run == ListenRun.Preparing) IndexBar(store)
-
-            if (active) {
-                Column(Modifier.padding(horizontal = 20.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    LiveBars(store)
-                    DEGRADED_CODES.filter { it in state.listen.degraded || it in state.warnings }.forEach { Banner(t.warning(it)) }
-                }
-            }
-
-            // result card
-            Column(Modifier.padding(horizontal = 20.dp).fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }) {
-                val m = session.firstOrNull()
-                val playing = state.listen.nowPlaying
-                if (m != null) {
-                    AudioCard {
-                        Mut(stringResource(R.string.listen_recognized))
-                        Txt(m.name, Modifier.padding(vertical = 4.dp), 20.sp, FontWeight.Medium)
-                        Mut(stringResource(R.string.listen_match_line, Formatters.position(m.positionMs), Formatters.time(m.tsMs)))
-                        if (playing != null) Mut(stringResource(R.string.listen_now_playing, playing.name, Formatters.position(playing.positionMs)), Modifier.padding(top = 4.dp))
-                    }
-                } else if (last != null && run == ListenRun.Idle) {
-                    AudioCard {
-                        Mut(stringResource(R.string.listen_last))
-                        Txt(last!!.name, Modifier.padding(vertical = 4.dp), 20.sp, FontWeight.Medium)
-                        Mut(Formatters.dateTime(last!!.tsMs))
-                    }
-                }
-            }
-
-            // summary (former Home): library size and compile progress
-            if (run == ListenRun.Idle) {
-                Column(Modifier.padding(horizontal = 20.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    val q = state.queue
-                    if (state.stats.total == 0) {
-                        AudioCard {
-                            Mut(stringResource(R.string.home_empty))
-                            AudioButton(stringResource(R.string.home_add_songs), Modifier.padding(top = 12.dp)) { onOpenLibrary() }
-                        }
-                    } else {
-                        Row(Modifier.fillMaxWidth().clickable(onClick = onOpenLibrary).padding(horizontal = 4.dp, vertical = 8.dp)) {
-                            Mut(stringResource(R.string.home_compiled, state.stats.compiled, state.stats.total), Modifier.weight(1f))
+                    if (active) {
+                        Column(Modifier.padding(horizontal = 20.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            LiveBars(store)
+                            DEGRADED_CODES.filter { it in state.listen.degraded || it in state.warnings }.forEach { Banner(t.warning(it)) }
                         }
                     }
-                    if (q.state != QueueRun.Idle) {
-                        AudioCard(Modifier.clickable(onClick = onOpenCompile)) {
-                            Mut(stringResource(R.string.home_compiling, q.processed, q.total))
-                            Box(Modifier.padding(top = 8.dp)) { Bar({ q.progress }) }
+
+                    // result card
+                    Column(Modifier.padding(horizontal = 20.dp).fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }) {
+                        val m = session.firstOrNull()
+                        val playing = state.listen.nowPlaying
+                        if (m != null) {
+                            AudioCard {
+                                Mut(stringResource(R.string.listen_recognized))
+                                Txt(m.name, Modifier.padding(vertical = 4.dp), 20.sp, FontWeight.Medium)
+                                Mut(stringResource(R.string.listen_match_line, Formatters.position(m.positionMs), Formatters.time(m.tsMs)))
+                                if (playing != null) Mut(stringResource(R.string.listen_now_playing, playing.name, Formatters.position(playing.positionMs)), Modifier.padding(top = 4.dp))
+                            }
+                        } else if (last != null && run == ListenRun.Idle) {
+                            AudioCard {
+                                Mut(stringResource(R.string.listen_last))
+                                Txt(last!!.name, Modifier.padding(vertical = 4.dp), 20.sp, FontWeight.Medium)
+                                Mut(Formatters.dateTime(last!!.tsMs))
+                            }
+                        }
+                    }
+
+                    // summary (former Home): library size and compile progress
+                    if (run == ListenRun.Idle) {
+                        Column(Modifier.padding(horizontal = 20.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            val q = state.queue
+                            if (state.stats.total == 0) {
+                                AudioCard {
+                                    Mut(stringResource(R.string.home_empty))
+                                    AudioButton(stringResource(R.string.home_add_songs), Modifier.padding(top = 12.dp)) { onOpenLibrary() }
+                                }
+                            } else {
+                                Row(Modifier.fillMaxWidth().clickable(onClick = onOpenLibrary).padding(horizontal = 4.dp, vertical = 8.dp)) {
+                                    Mut(stringResource(R.string.home_compiled, state.stats.compiled, state.stats.total), Modifier.weight(1f))
+                                }
+                            }
+                            if (q.state != QueueRun.Idle) {
+                                AudioCard(Modifier.clickable(onClick = onOpenCompile)) {
+                                    Mut(stringResource(R.string.home_compiling, q.processed, q.total))
+                                    Box(Modifier.padding(top = 8.dp)) { Bar({ q.progress }) }
+                                }
+                            }
+                        }
+                    }
+
+                    if (session.isNotEmpty()) {
+                        Column(Modifier.padding(horizontal = 20.dp).fillMaxWidth()) {
+                            SubTitle(stringResource(R.string.listen_session_title))
+                            session.take(5).forEach {
+                                Row(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Mut(it.name, Modifier.weight(1f))
+                                    Mut(Formatters.time(it.tsMs))
+                                }
+                            }
                         }
                     }
                 }
-            }
 
-            if (session.isNotEmpty()) {
-                Column(Modifier.padding(horizontal = 20.dp).fillMaxWidth()) {
-                    SubTitle(stringResource(R.string.listen_session_title))
-                    session.take(5).forEach {
-                        Row(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Mut(it.name, Modifier.weight(1f))
-                            Mut(Formatters.time(it.tsMs))
-                        }
+                // State title: pinned to the bottom. The block keeps room for the sub-line (pause countdown, error), so the
+                // title itself never moves when that line appears.
+                Column(
+                    Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 12.dp).heightIn(min = TITLE_BLOCK_MIN),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    val title = when (run) {
+                        ListenRun.Idle -> stringResource(R.string.listen_idle)
+                        ListenRun.Preparing -> stringResource(R.string.listen_preparing)
+                        ListenRun.Listening -> stringResource(R.string.listen_listening)
+                        ListenRun.Cooldown -> stringResource(R.string.listen_cooldown_label)
+                        ListenRun.Stopping -> stringResource(R.string.listen_stopping)
+                        ListenRun.Error -> stringResource(R.string.listen_error)
                     }
+                    Txt(title, size = 26.sp, weight = FontWeight.SemiBold, align = TextAlign.Center)
+                    if (run == ListenRun.Cooldown) Countdown(state.listen.pauseLeftMs ?: 0L)
+                    if (run == ListenRun.Error && state.listen.errorCode != null) Mut(t.error(state.listen.errorCode!!), Modifier.padding(top = 4.dp), color = Ui.c.er, align = TextAlign.Center)
                 }
             }
         }
@@ -245,6 +260,16 @@ private fun Countdown(pauseLeftMs: Long) {
     Mut(stringResource(R.string.listen_cooldown_seconds, ceil(left / 1000.0).toInt()), Modifier.padding(top = 4.dp))
 }
 
+private val STAGE_BUTTON = 128.dp
+private val STAGE_METER_GAP = 28.dp
+private val STAGE_METER_HEIGHT = 32.dp
+
+/** Height of [Stage]; the screen centres the button + meter block, so the layout needs this number. */
+private val STAGE_HEIGHT = STAGE_BUTTON + STAGE_METER_GAP + STAGE_METER_HEIGHT
+
+/** State title plus one sub-line (pause countdown or error text). */
+private val TITLE_BLOCK_MIN = 76.dp
+
 /** The button carries its own word; under it a ruler-style meter whose ticks light up with `listen.level` (-90..0 dB). */
 @Composable
 private fun Stage(store: AppStore, run: ListenRun, disabled: Boolean, onClick: () -> Unit) {
@@ -256,12 +281,12 @@ private fun Stage(store: AppStore, run: ListenRun, disabled: Boolean, onClick: (
     val level = if (live) levelEv?.data?.let { ((it.optDouble("db", -90.0) + 90.0) / 90.0).coerceIn(0.0, 1.0).toFloat() } ?: 0f else 0f
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
-            Modifier.alpha(if (disabled) .6f else 1f).size(128.dp).clip(CircleShape)
+            Modifier.alpha(if (disabled) .6f else 1f).size(STAGE_BUTTON).clip(CircleShape)
                 .then(if (idle) Modifier.background(c.ac) else Modifier.border(1.5.dp, c.ac, CircleShape))
                 .clickable(enabled = !disabled, role = Role.Button, onClick = onClick),
             contentAlignment = Alignment.Center,
         ) { Txt(label, size = 16.sp, weight = FontWeight.SemiBold, color = if (idle) c.on else c.tx, maxLines = 1) }
-        LevelMeter(level, live, Modifier.padding(top = 28.dp).widthIn(max = 320.dp).fillMaxWidth().height(32.dp))
+        LevelMeter(level, live, Modifier.padding(top = STAGE_METER_GAP).widthIn(max = 320.dp).fillMaxWidth().height(STAGE_METER_HEIGHT))
     }
 }
 
