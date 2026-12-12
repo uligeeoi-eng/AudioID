@@ -834,6 +834,38 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn scan_duplicates_groups_tracks_with_the_same_music() {
+        use crate::engine::test_support::TestFile;
+        let e = TestEngine::new();
+        // b is a longer cut of a's music (different bytes, so not an exact duplicate); c is another song.
+        let ids = e.import_files(&[
+            ("a.mp3", TestFile::Music(7)),
+            ("b.mp3", TestFile::MusicLong(7)),
+            ("c.mp3", TestFile::Music(8)),
+        ]);
+        e.call("queue.add", json!({"selection": {"ids": ids.clone()}}))
+            .unwrap();
+        e.call("queue.start", json!({})).unwrap();
+        e.wait_queue_idle();
+        let out = e.call("library.scan_duplicates", json!({})).unwrap();
+        assert_eq!(
+            (out["groups"].as_i64(), out["members"].as_i64()),
+            (Some(1), Some(2)),
+            "{out}"
+        );
+        let dup =
+            |id: i64| e.call("library.get", json!({"id": id})).unwrap()["track"]["dup"].clone();
+        assert_eq!(dup(ids[0])["kind"], "acoustic");
+        assert_eq!(dup(ids[1])["kind"], "acoustic");
+        assert_eq!(
+            dup(ids[1])["of_id"],
+            ids[0],
+            "the group is named after its smallest id"
+        );
+        assert_ne!(dup(ids[2])["kind"], "acoustic");
+    }
+
+    #[test]
     fn list_sources_pages_and_skips_pack_tracks() {
         let e = TestEngine::new();
         let items: Vec<Value> = (0..5)
