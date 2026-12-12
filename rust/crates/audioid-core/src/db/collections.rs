@@ -131,7 +131,7 @@ pub fn add_members(
     now_ms: i64,
 ) -> Result<usize> {
     let mut added = 0;
-    let mut st = conn.prepare("INSERT OR IGNORE INTO collection_tracks(collection_id, track_id, added_at_ms) VALUES (?1, ?2, ?3)")?;
+    let mut st = conn.prepare_cached("INSERT OR IGNORE INTO collection_tracks(collection_id, track_id, added_at_ms) VALUES (?1, ?2, ?3)")?;
     for id in track_ids {
         // A track that vanished meanwhile violates the FK; skip it instead of failing the batch.
         if let Ok(n) = st.execute(params![collection_id, id, now_ms]) {

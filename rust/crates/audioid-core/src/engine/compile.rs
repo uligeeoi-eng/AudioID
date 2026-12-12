@@ -258,11 +258,8 @@ impl CompileEngine {
             let (mut queued, mut skipped) = (0u32, 0u32);
             for id in ids {
                 let row: Option<(String, String)> = tx
-                    .query_row(
-                        "SELECT status, uri_kind FROM tracks WHERE id = ?1",
-                        [id],
-                        |r| Ok((r.get(0)?, r.get(1)?)),
-                    )
+                    .prepare_cached("SELECT status, uri_kind FROM tracks WHERE id = ?1")?
+                    .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))
                     .optional()?;
                 let Some((status, kind)) = row else {
                     skipped += 1;
@@ -276,10 +273,10 @@ impl CompileEngine {
                     continue;
                 }
                 next_pos += 1;
-                tx.execute(
+                tx.prepare_cached(
                     "UPDATE tracks SET status = 'queued', queue_pos = ?1 WHERE id = ?2",
-                    params![next_pos, id],
-                )?;
+                )?
+                .execute(params![next_pos, id])?;
                 queued += 1;
             }
             Ok((queued, skipped))
@@ -430,9 +427,8 @@ impl CompileEngine {
         self.ctx.db.tx(|tx| {
             for id in ids {
                 let st: Option<String> = tx
-                    .query_row("SELECT status FROM tracks WHERE id = ?1", [id], |r| {
-                        r.get(0)
-                    })
+                    .prepare_cached("SELECT status FROM tracks WHERE id = ?1")?
+                    .query_row([id], |r| r.get(0))
                     .optional()?;
                 match st.as_deref() {
                     Some("queued") => {
@@ -495,7 +491,8 @@ impl CompileEngine {
             };
             for id in &ids {
                 pos += 1;
-                tx.execute("UPDATE tracks SET status = 'queued', queue_pos = ?1, attempts = attempts + 1 WHERE id = ?2", params![pos, id])?;
+                tx.prepare_cached("UPDATE tracks SET status = 'queued', queue_pos = ?1, attempts = attempts + 1 WHERE id = ?2")?
+                    .execute(params![pos, id])?;
             }
             Ok(ids.len())
         })?;
