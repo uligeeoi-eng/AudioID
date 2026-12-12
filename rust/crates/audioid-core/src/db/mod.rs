@@ -271,11 +271,19 @@ mod tests {
         let opts: Vec<String> = db
             .read(|c| {
                 let mut st = c.prepare("PRAGMA compile_options")?;
-                let v = st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+                let v = st
+                    .query_map([], |r| r.get(0))?
+                    .collect::<rusqlite::Result<Vec<String>>>()?;
                 Ok(v)
             })
             .unwrap();
-        for bad in ["ENABLE_FTS3", "ENABLE_FTS5", "ENABLE_RTREE", "ENABLE_DBSTAT_VTAB", "ENABLE_STAT4"] {
+        for bad in [
+            "ENABLE_FTS3",
+            "ENABLE_FTS5",
+            "ENABLE_RTREE",
+            "ENABLE_DBSTAT_VTAB",
+            "ENABLE_STAT4",
+        ] {
             assert!(!opts.iter().any(|o| o == bad), "{bad} is still compiled in");
         }
     }

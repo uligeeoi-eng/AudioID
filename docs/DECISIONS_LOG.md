@@ -71,7 +71,7 @@ unchanged (headings demoted one level); Part 3 is new.
 **R-17. Логування.** Єдиний глобальний `log::Logger` — наш (файл `core.log`, 1 МіБ × 3, неблокуючий). JNI-крейт
 вішає `android_logger` як «forward» (`logging::set_forward`), бо двох глобальних логерів не буває.
 
-**R-18. Профіль `release-symbols`** (без `strip`) для архіву символів `ndk-stack` (02 §1.1).
+**R-18. Символи для `ndk-stack`** (02 §1.1) дає не окремий профіль, а змінні `CARGO_PROFILE_RELEASE_STRIP=none` і `CARGO_PROFILE_RELEASE_DEBUG=line-tables-only` у `buildRust` та в кроці `rust_arm64` CI (I-22). Профіль `release-symbols` прибрано: ніхто його не викликав.
 
 **R-19. Вільне місце** через `libc::statvfs` (додано залежність `libc`, лише Unix); на інших ОС перевірка пропускається.
 
