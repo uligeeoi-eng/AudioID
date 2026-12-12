@@ -1,0 +1,5 @@
+# The bundled SQLite (rusqlite "bundled") ships with FTS3/FTS5/RTree/DBSTAT/STAT4 and extension loading
+# switched on; the app uses none of them (about 540 KB smaller libaudioid_jni.so). A LIBSQLITE3_FLAGS
+# set in the environment takes precedence over this file. Guarded by `sqlite_is_built_without_unused_modules`.
+[env]
+LIBSQLITE3_FLAGS = "-USQLITE_ENABLE_FTS3 -USQLITE_ENABLE_FTS3_PARENTHESIS -USQLITE_ENABLE_FTS5 -USQLITE_ENABLE_RTREE -USQLITE_ENABLE_DBSTAT_VTAB -USQLITE_ENABLE_STAT4 -USQLITE_ENABLE_COLUMN_METADATA -USQLITE_ENABLE_LOAD_EXTENSION"

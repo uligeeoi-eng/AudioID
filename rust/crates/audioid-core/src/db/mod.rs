@@ -264,6 +264,22 @@ pub(crate) fn test_db() -> (tempfile::TempDir, Db) {
 mod tests {
     use super::*;
 
+    /// The bundled SQLite must not carry modules the app never uses (`rust/.cargo/config.toml`).
+    #[test]
+    fn sqlite_is_built_without_unused_modules() {
+        let (_d, db) = test_db();
+        let opts: Vec<String> = db
+            .read(|c| {
+                let mut st = c.prepare("PRAGMA compile_options")?;
+                let v = st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+                Ok(v)
+            })
+            .unwrap();
+        for bad in ["ENABLE_FTS3", "ENABLE_FTS5", "ENABLE_RTREE", "ENABLE_DBSTAT_VTAB", "ENABLE_STAT4"] {
+            assert!(!opts.iter().any(|o| o == bad), "{bad} is still compiled in");
+        }
+    }
+
     #[test]
     fn fresh_database_has_schema_meta_and_version() {
         let (_d, db) = test_db();
