@@ -1,7 +1,7 @@
 //! Library: import, duplicate suspicion, source lifecycle, removal and acoustic-duplicate scan
 //! (02 §11, 00 §9.2). Every multi-row change is one transaction; files are deleted after commit.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Transaction};
@@ -53,6 +53,70 @@ fn looks_like_mp3(item: &ImportItem) -> bool {
         m.eq_ignore_ascii_case("audio/mpeg") || m.eq_ignore_ascii_case("audio/mp3")
     });
     (ext_ok || mime_ok) && item.size > 0
+}
+
+/// Name + size lookups for one import batch: a single query up front replaces two table scans per
+/// file. It mirrors the stored rows with the batch's names and follows the batch's own changes, so an
+/// orphan is re-bound once and a file added earlier in the batch counts as a live twin.
+struct NameSizeIndex {
+    /// Tracks whose source is gone (`source_ok = 0`), smallest id first, per (name_norm, size).
+    orphans: HashMap<(String, i64), VecDeque<i64>>,
+    /// (name_norm, size) pairs that have a track with a live source.
+    live: HashSet<(String, i64)>,
+}
+
+impl NameSizeIndex {
+    fn load(tx: &Transaction, norms: &[&str]) -> Result<Self> {
+        let mut idx = NameSizeIndex {
+            orphans: HashMap::new(),
+            live: HashSet::new(),
+        };
+        let unique: Vec<&str> = norms
+            .iter()
+            .copied()
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        for chunk in unique.chunks(500) {
+            let mut st = tx.prepare(&format!(
+                "SELECT id, name_norm, size_bytes, source_ok FROM tracks WHERE name_norm IN ({}) ORDER BY id",
+                placeholders(chunk.len())
+            ))?;
+            let rows = st.query_map(params_from_iter(chunk.iter()), |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, bool>(3)?,
+                ))
+            })?;
+            for row in rows {
+                let (id, norm, size, source_ok) = row?;
+                if source_ok {
+                    idx.live.insert((norm, size));
+                } else {
+                    idx.orphans.entry((norm, size)).or_default().push_back(id);
+                }
+            }
+        }
+        Ok(idx)
+    }
+
+    /// The smallest id of a track without a source and this name and size; it becomes live.
+    fn rebind_orphan(&mut self, norm: &str, size: i64) -> Option<i64> {
+        let key = (norm.to_owned(), size);
+        let id = self.orphans.get_mut(&key)?.pop_front()?;
+        self.live.insert(key);
+        Some(id)
+    }
+
+    fn has_live(&self, norm: &str, size: i64) -> bool {
+        self.live.contains(&(norm.to_owned(), size))
+    }
+
+    fn add_live(&mut self, norm: &str, size: i64) {
+        self.live.insert((norm.to_owned(), size));
+    }
 }
 
 /// `library.import` (internal). Returns the response `data`.
@@ -111,7 +175,17 @@ pub fn import(ctx: &Arc<Ctx>, args: ImportArgs) -> Result<Value> {
             Ok(false)
         };
 
-        for (item, kind) in args.items.iter().zip(&kinds) {
+        let norms: Vec<String> = args.items.iter().map(|i| name_norm(&i.name)).collect();
+        let wanted: Vec<&str> = args
+            .items
+            .iter()
+            .zip(&norms)
+            .filter(|(item, _)| looks_like_mp3(item))
+            .map(|(_, n)| n.as_str())
+            .collect();
+        let mut names = NameSizeIndex::load(tx, &wanted)?;
+
+        for ((item, kind), norm) in args.items.iter().zip(&kinds).zip(&norms) {
             if !looks_like_mp3(item) {
                 o.rejected.push(json!({ "name": item.name, "code": ErrorCode::NotMp3.as_str() }));
                 continue;
@@ -128,33 +202,18 @@ pub fn import(ctx: &Arc<Ctx>, args: ImportArgs) -> Result<Value> {
                 }
                 continue;
             }
-            let norm = name_norm(&item.name);
             // 2. re-bind a track whose source is gone (also: imported from a pack)
-            let orphan: Option<i64> = tx
-                .query_row(
-                    "SELECT id FROM tracks WHERE source_ok = 0 AND name_norm = ?1 AND size_bytes = ?2 ORDER BY id LIMIT 1",
-                    params![norm, item.size],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            if let Some(id) = orphan {
-                tx.execute(
+            if let Some(id) = names.rebind_orphan(norm, item.size) {
+                tx.prepare_cached(
                     "UPDATE tracks SET uri = ?1, uri_kind = ?2, source_ok = 1, src_mtime_ms = ?3 WHERE id = ?4",
-                    params![item.uri, kind.as_str(), item.mtime, id],
-                )?;
+                )?
+                .execute(params![item.uri, kind.as_str(), item.mtime, id])?;
                 o.added.push(id);
                 link(tx, id, &mut o)?;
                 continue;
             }
             // 3. new row (suspected duplicate when a live track has the same name and size)
-            let suspect: bool = tx
-                .query_row(
-                    "SELECT 1 FROM tracks WHERE name_norm = ?1 AND size_bytes = ?2 AND source_ok = 1 LIMIT 1",
-                    params![norm, item.size],
-                    |_| Ok(()),
-                )
-                .optional()?
-                .is_some();
+            let suspect = names.has_live(norm, item.size);
             let warn = if suspect { flags::DUP_SUSPECT } else { 0 };
             if suspect {
                 o.suspected_dup += 1;
@@ -164,6 +223,7 @@ pub fn import(ctx: &Arc<Ctx>, args: ImportArgs) -> Result<Value> {
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'new', ?8, ?9)",
             )?
             .execute(params![item.uri, kind.as_str(), item.name, norm, name_sort(&item.name), item.size, item.mtime, warn, now])?;
+            names.add_live(norm, item.size);
             let id = tx.last_insert_rowid();
             o.added.push(id);
             o.fresh.push(id);
@@ -934,6 +994,74 @@ pub(crate) mod tests {
         assert_eq!(t["track"]["source_ok"], true);
         assert_eq!(t["details"]["uri_kind"], "saf_doc");
         assert_eq!(e.call("library.stats", json!({})).unwrap()["total"], 1);
+    }
+
+    #[test]
+    fn equal_files_in_one_batch_flag_the_second() {
+        let e = TestEngine::new();
+        let r = import_json(
+            &e,
+            vec![
+                item("x.mp3", "content://1", 500),
+                item("X.MP3", "content://2", 500),
+                item("x.mp3", "content://3", 501),
+            ],
+            None,
+        )
+        .unwrap();
+        assert_eq!(r["suspected_dup"], 1, "{r}");
+        let ids: Vec<i64> = r["added"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_i64().unwrap())
+            .collect();
+        assert_eq!(ids.len(), 3);
+        let kind = |id: i64| {
+            e.call("library.get", json!({"id": id})).unwrap()["track"]["dup"]["kind"].clone()
+        };
+        assert_ne!(
+            kind(ids[0]),
+            "suspect",
+            "the first of a pair is not flagged"
+        );
+        assert_eq!(kind(ids[1]), "suspect");
+        assert_ne!(kind(ids[2]), "suspect", "another size is another file");
+    }
+
+    #[test]
+    fn one_orphan_is_rebound_only_once() {
+        let e = TestEngine::new();
+        let first_orphan = e.insert_pack_track("Song.mp3");
+        let second_orphan = e.insert_pack_track("song.mp3");
+        let r = import_json(
+            &e,
+            vec![
+                item("song.mp3", "content://1", 777),
+                item("SONG.mp3", "content://2", 777),
+                item("Song.mp3", "content://3", 777),
+                item("song.mp3", "content://4", 777),
+            ],
+            None,
+        )
+        .unwrap();
+        let ids: Vec<i64> = r["added"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_i64().unwrap())
+            .collect();
+        assert_eq!(
+            &ids[..2],
+            &[first_orphan, second_orphan],
+            "smallest id first: {r}"
+        );
+        assert!(
+            ids[2] > second_orphan && ids[3] > ids[2],
+            "the rest are new rows: {r}"
+        );
+        assert_eq!(r["suspected_dup"], 2, "both new rows see a live twin: {r}");
+        assert_eq!(e.call("library.stats", json!({})).unwrap()["total"], 4);
     }
 
     #[test]
