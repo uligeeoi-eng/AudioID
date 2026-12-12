@@ -9,6 +9,7 @@
 
 pub mod build;
 pub mod format;
+#[cfg(test)]
 pub mod mem;
 pub mod mmap;
 

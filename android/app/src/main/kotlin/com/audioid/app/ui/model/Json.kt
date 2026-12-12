@@ -16,9 +16,6 @@ internal fun JSONArray?.objects(): List<JSONObject> =
 internal fun JSONArray?.strings(): List<String> =
     if (this == null) emptyList() else (0 until length()).map { optString(it) }
 
-internal fun JSONArray?.longs(): List<Long> =
-    if (this == null) emptyList() else (0 until length()).map { optLong(it) }
-
 fun jsonOf(vararg pairs: Pair<String, Any?>): JSONObject {
     val o = JSONObject()
     for ((k, v) in pairs) if (v != null) o.put(k, v)

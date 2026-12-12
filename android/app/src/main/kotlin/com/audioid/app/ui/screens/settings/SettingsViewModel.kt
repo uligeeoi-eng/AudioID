@@ -82,8 +82,6 @@ class SettingsViewModel(private val store: AppStore, private val debounceMs: Lon
         }
     }
 
-    fun refreshDiag() { viewModelScope.launch { loadDiag() } }
-
     // ---- backup ----
     fun createBackup() = run("backup_export") {
         val r = store.call("backup.export")

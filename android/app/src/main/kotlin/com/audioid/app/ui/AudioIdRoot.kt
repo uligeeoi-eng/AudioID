@@ -160,8 +160,6 @@ private fun MainScaffold(store: AppStore) {
 
     var nav by rememberSaveable(stateSaver = NavSaver) { mutableStateOf(NavState()) }
     val libUi by libraryVm.ui.collectAsStateWithLifecycle()
-    val compUi by compileVm.ui.collectAsStateWithLifecycle()
-    val histUi by historyVm.ui.collectAsStateWithLifecycle()
 
     // `app.navigate` from Kotlin (notification tap): "home" maps to Listen
     LaunchedEffect(store) {

@@ -73,7 +73,4 @@ object Formatters {
     /** Numbers with the uk grouping (non-breaking space). */
     fun number(n: Long): String = NumberFormat.getInstance(UK).format(n)
     fun number(n: Int): String = number(n.toLong())
-
-    /** Unit label of a percentage "96%". */
-    fun percent(p: Int): String = "$p%"
 }

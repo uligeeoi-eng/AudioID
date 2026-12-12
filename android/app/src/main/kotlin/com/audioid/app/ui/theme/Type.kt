@@ -2,7 +2,6 @@ package com.audioid.app.ui.theme
 
 import androidx.compose.material3.Typography
 import androidx.compose.ui.text.ExperimentalTextApi
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
@@ -37,13 +36,4 @@ internal val AudioTypography = Typography().run {
         labelMedium = labelMedium.copy(fontFamily = Geologica),
         labelSmall = labelSmall.copy(fontFamily = Geologica),
     )
-}
-
-/** Text scale (01 §3): five sizes with a role each; sizes are in `sp`, so the system font scale is respected. */
-object AudioType {
-    val caption = TextStyle(fontSize = 13.sp)                                  // secondary lines, segments, nav labels
-    val body = TextStyle(fontSize = 15.sp)                                     // default text, banners
-    val rowTitle = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.Medium) // list rows, buttons
-    val title = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.Medium)    // recognised track, dialogs
-    val hero = TextStyle(fontSize = 26.sp, fontWeight = FontWeight.Medium)     // screen titles
 }

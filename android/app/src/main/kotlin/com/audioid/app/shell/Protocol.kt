@@ -86,7 +86,6 @@ object Protocol {
     val ALLOWED_WHEN_FAILED = setOf("app.hello", "app.open_system_settings", "perm.request", "diag.export_logs")
 
     fun isUiCommand(cmd: String) = cmd in UI_COMMANDS
-    fun isInternal(cmd: String) = cmd in INTERNAL
     fun isLong(cmd: String) = cmd in LONG
     fun hasNoTimeout(cmd: String) = cmd in NO_TIMEOUT
 

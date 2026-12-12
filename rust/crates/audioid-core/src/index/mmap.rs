@@ -57,6 +57,7 @@ impl MappedFile {
         })
     }
 
+    #[cfg(test)]
     pub fn is_in_ram(&self) -> bool {
         matches!(self.bytes, Backing::Ram(_))
     }
@@ -77,6 +78,7 @@ impl AsRef<[u8]> for MappedFile {
 
 /// Opens and validates an index file. A file that fails validation is deleted (it is only a
 /// cache, 00 §7.3) and `E_INDEX_CORRUPT` is returned so the caller can schedule a rebuild.
+#[cfg(test)]
 pub fn open_index(path: &Path) -> Result<IndexFile<MappedFile>> {
     open_index_with(path, false)
 }
