@@ -16,7 +16,7 @@ UI відповідає **виключно** за вигляд і взаємод
 ```
 ui/
 ├─ AudioIdRoot.kt             # корінь: тема, каркас, вкладки, екран помилки старту (§5)
-├─ theme/       Color.kt Type.kt Shape.kt Spacing.kt AudioIdTheme.kt                # §3
+├─ theme/       Color.kt Type.kt Shape.kt AudioIdTheme.kt                   # §3
 ├─ store/       AppStore.kt AppState.kt                                              # §2, §4
 ├─ model/       TrackRow.kt CollectionRow.kt QueueState.kt ListenState.kt Selection.kt HistoryRow.kt Settings.kt   # JSON → моделі (§2)
 ├─ nav/         Route.kt NavState.kt                                                 # §5
