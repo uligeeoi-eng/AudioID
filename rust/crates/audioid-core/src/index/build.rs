@@ -68,7 +68,8 @@ fn open_blob(t: &BuildTrack) -> Option<(MappedFile, BlobHeader)> {
     sorted.then_some((map, hdr))
 }
 
-/// Builds `index_dir/index-<library_rev>.aiix`. `progress` receives 0..=100 (the caller throttles).
+/// Builds `index_dir/index-<library_rev>.aiix`. `progress` receives each percent 0..=100 at most once,
+/// in increasing order (the build makes `16 * tracks` steps, far more than 100).
 pub fn build_index(
     mut tracks: Vec<BuildTrack>,
     library_rev: u64,
@@ -113,6 +114,14 @@ pub fn build_index(
 
     let dest = index_dir.join(index_file_name(library_rev));
     let steps = PARTITIONS as usize * kept.len();
+    let mut last_percent = None;
+    let mut report = |done: usize| {
+        let percent = (done * 100 / steps) as u32;
+        if last_percent != Some(percent) {
+            last_percent = Some(percent);
+            progress(percent);
+        }
+    };
 
     let bytes = atomic_write(tmp_dir, &dest, |w| {
         let mut counts = vec![0u64; N_BUCKETS];
@@ -127,7 +136,7 @@ pub fn build_index(
                 for &e in &payload[lo..hi] {
                     part.push(make_index_entry(entry_hash(e), slot as u16, entry_frame(e)));
                 }
-                progress(((p as usize * kept.len() + slot + 1) * 100 / steps) as u32);
+                report(p as usize * kept.len() + slot + 1);
             }
             part.sort_unstable();
             for &e in &part {
@@ -163,7 +172,7 @@ pub fn build_index(
         Ok(())
     })?;
 
-    progress(100);
+    report(steps);
     Ok(BuildResult {
         path: dest,
         track_count,
@@ -333,6 +342,29 @@ mod tests {
         .unwrap();
         assert_eq!(seen.last(), Some(&100));
         assert!(seen.windows(2).all(|w| w[0] <= w[1]));
+    }
+
+    #[test]
+    fn progress_is_reported_once_per_percent() {
+        let dir = tempfile::tempdir().unwrap();
+        let tracks: Vec<BuildTrack> = (1..=50)
+            .map(|i| write_track(dir.path(), i, &[(i as usize % POOL, i as u32)]).0)
+            .collect();
+        let mut seen = Vec::new();
+        build_index(
+            tracks,
+            1,
+            &dir.path().join("i"),
+            &dir.path().join("t"),
+            &mut |p| seen.push(p),
+        )
+        .unwrap();
+        assert_eq!(seen.last(), Some(&100));
+        assert!(
+            seen.windows(2).all(|w| w[0] < w[1]),
+            "every report is a new percent: {seen:?}"
+        );
+        assert!(seen.len() <= 101, "{} reports", seen.len());
     }
 
     #[test]
