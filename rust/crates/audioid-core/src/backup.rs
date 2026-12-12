@@ -429,6 +429,11 @@ mod tests {
             .unwrap();
         let r = import(&b.engine, File::open(&file).unwrap()).unwrap();
         assert_eq!(r["tracks"], 2);
+        assert_eq!(
+            b.engine.ctx.db.cached_rev(),
+            b.engine.ctx.db.read(library_rev).unwrap(),
+            "the cached revision follows the restored database"
+        );
         let stats = b.call("library.stats", json!({})).unwrap();
         assert_eq!(
             (stats["total"].as_i64(), stats["indexable_count"].as_i64()),

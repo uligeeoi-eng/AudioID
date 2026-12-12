@@ -7,6 +7,7 @@ pub mod history;
 pub mod tracks;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
 use parking_lot::Mutex;
@@ -21,6 +22,8 @@ pub const DB_FILE: &str = "audioid.db";
 pub struct Db {
     writer: Mutex<Connection>,
     reader: Mutex<Connection>,
+    /// `library_rev` as of the last committed write; `cached_rev` reads it without touching SQLite.
+    rev: AtomicI64,
 }
 
 pub struct OpenedDb {
@@ -101,17 +104,36 @@ impl Db {
         };
         let reader = Connection::open(&path)?;
         configure(&reader)?;
+        let rev = library_rev(&writer).unwrap_or(0);
         Ok(OpenedDb {
             db: Db {
                 writer: Mutex::new(writer),
                 reader: Mutex::new(reader),
+                rev: AtomicI64::new(rev),
             },
             recovered_from_corruption: recovered,
         })
     }
 
+    /// `library_rev` without a query: the value after the last committed `write`, `tx` or `replace_with`.
+    pub fn cached_rev(&self) -> i64 {
+        self.rev.load(Ordering::Acquire)
+    }
+
+    /// Re-reads the revision from the writer connection (call while its lock is held). Keeps the old
+    /// value if it cannot be read.
+    fn refresh_rev(&self, writer: &Connection) {
+        if let Ok(rev) = library_rev(writer) {
+            self.rev.store(rev, Ordering::Release);
+        }
+    }
+
     pub fn write<T>(&self, f: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
-        f(&mut self.writer.lock())
+        let mut g = self.writer.lock();
+        // Refreshed on error too: `f` may have committed statements before it failed.
+        let out = f(&mut g);
+        self.refresh_rev(&g);
+        out
     }
 
     pub fn read<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
@@ -124,6 +146,7 @@ impl Db {
         let tx = g.transaction()?;
         let out = f(&tx)?;
         tx.commit()?;
+        self.refresh_rev(&g);
         Ok(out)
     }
 
@@ -184,6 +207,7 @@ impl Db {
                 *r = rd;
             }
         }
+        self.refresh_rev(&w);
         result
     }
 
@@ -318,6 +342,24 @@ mod tests {
         let opened = Db::open(dir.path(), 2).unwrap();
         assert!(!opened.recovered_from_corruption);
         assert_eq!(opened.db.read(library_rev).unwrap(), 1);
+        assert_eq!(opened.db.cached_rev(), 1, "open reads the stored revision");
+    }
+
+    #[test]
+    fn cached_rev_follows_commit_and_rollback() {
+        let (_d, db) = test_db();
+        assert_eq!(db.cached_rev(), 0);
+        db.tx(|t| bump_library_rev(t).map(|_| ())).unwrap();
+        assert_eq!(db.cached_rev(), 1);
+        let failed: Result<()> = db.tx(|t| {
+            bump_library_rev(t)?;
+            Err(ApiError::internal("boom"))
+        });
+        assert!(failed.is_err());
+        assert_eq!(db.cached_rev(), 1, "a rolled-back bump is not visible");
+        db.write(|c| bump_library_rev(c).map(|_| ())).unwrap();
+        assert_eq!(db.cached_rev(), 2);
+        assert_eq!(db.read(library_rev).unwrap(), 2);
     }
 
     #[test]

@@ -68,13 +68,13 @@ impl IndexManager {
 
     /// Is the loaded index built from the current library revision?
     pub fn is_current(&self) -> bool {
-        let rev = self.ctx.db.read(library_rev).unwrap_or(-1);
+        let rev = self.ctx.db.cached_rev();
         self.current().is_some_and(|c| c.rev == rev)
     }
 
     /// `library.stats.index`.
     pub fn status(&self) -> Value {
-        let rev = self.ctx.db.read(library_rev).unwrap_or(0);
+        let rev = self.ctx.db.cached_rev();
         let cur = self.current();
         let file = self.ctx.paths.index.join(index_file_name(rev as u64));
         let state = if self.is_building() {
