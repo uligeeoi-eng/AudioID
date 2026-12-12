@@ -569,20 +569,6 @@ pub fn scan_duplicates(ctx: &Ctx, index: &dyn PostingSource) -> Result<Value> {
     Ok(json!({ "groups": n_groups, "members": n_members }))
 }
 
-/// Ids of tracks eligible for the index, ascending (00 §7.2).
-pub fn indexable_ids(conn: &Connection) -> Result<Vec<i64>> {
-    let mut st = conn.prepare(&format!(
-        "SELECT id FROM tracks WHERE {} ORDER BY id",
-        crate::db::tracks::indexable_sql()
-    ))?;
-    let rows = st.query_map([], |r| r.get::<_, i64>(0))?;
-    let mut out = Vec::new();
-    for r in rows {
-        out.push(r?);
-    }
-    Ok(out)
-}
-
 /// How many of `ids` exist (for `E_NOT_FOUND` checks in bulk commands).
 pub fn count_existing(conn: &Connection, ids: &[i64]) -> Result<usize> {
     let n = for_chunks(ids, |chunk| {

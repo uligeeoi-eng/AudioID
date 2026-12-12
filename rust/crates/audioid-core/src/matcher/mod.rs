@@ -120,11 +120,6 @@ impl Matcher {
         self.shards.iter().map(|s| s.votes.len()).sum()
     }
 
-    /// Smallest `vote_count` for which `evaluate` uses its threads (default 20 000).
-    pub fn set_parallel_min_votes(&mut self, votes: usize) {
-        self.par_min_votes = votes;
-    }
-
     /// Swaps the index; all votes are dropped because slots may have changed (02 §9.5).
     pub fn set_index(&mut self, index: Arc<dyn PostingSource>) {
         self.index = index;

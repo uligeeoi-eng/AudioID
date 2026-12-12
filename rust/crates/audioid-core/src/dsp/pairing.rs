@@ -33,6 +33,7 @@ pub fn pack_hash(f_a: u16, f_b: u16, dt: u32) -> u32 {
 }
 
 /// Inverse of [`pack_hash`]: `(f_a, f_b, dt)`.
+#[cfg(test)]
 pub fn unpack_hash(h: u32) -> (u16, u16, u32) {
     (
         ((h >> 15) & 0x1FF) as u16,

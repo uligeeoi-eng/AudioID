@@ -186,10 +186,6 @@ impl CompileEngine {
 
     // ---------------------------------------------------------------- state
 
-    pub fn state_name(&self) -> &'static str {
-        self.q.lock().state.as_str()
-    }
-
     pub fn is_idle(&self) -> bool {
         self.q.lock().state == QState::Idle
     }

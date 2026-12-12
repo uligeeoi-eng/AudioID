@@ -25,6 +25,7 @@ use crate::error::{ApiError, ErrorCode, Result};
 use crate::fp::blob::encode_entries;
 use crate::fp::{Fingerprinter, FpConfig, FpMode, FpStats};
 use crate::params::{MAX_FRAMES, MAX_TRACK_S, MIN_ENTRIES, MIN_TRACK_S};
+#[cfg(test)]
 use crate::util::hex;
 
 const MAX_CONSECUTIVE_ERRORS: u32 = 100;
@@ -35,6 +36,7 @@ const MAX_RESETS: u32 = 100;
 pub struct ContentHash(pub [u8; 16]);
 
 impl ContentHash {
+    #[cfg(test)]
     pub fn hex(&self) -> String {
         hex(&self.0)
     }
