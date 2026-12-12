@@ -42,6 +42,25 @@ pub fn unpack_hash(h: u32) -> (u16, u16, u32) {
     )
 }
 
+/// Target order: strongest first; ties: smaller dt, then smaller f_b.
+fn target_order(x: &(f32, u32, u16), y: &(f32, u32, u16)) -> std::cmp::Ordering {
+    y.0.total_cmp(&x.0).then(x.1.cmp(&y.1)).then(x.2.cmp(&y.2))
+}
+
+/// Keeps only the `keep` strongest targets of `c`, in [`target_order`].
+fn select_top(c: &mut Vec<(f32, u32, u16)>, keep: usize) {
+    if keep == 0 {
+        c.clear();
+        return;
+    }
+    if c.len() > keep {
+        // The `keep` smallest in `target_order` move to the front; only they get sorted.
+        c.select_nth_unstable_by(keep - 1, target_order);
+        c.truncate(keep);
+    }
+    c.sort_unstable_by(target_order);
+}
+
 impl Pairer {
     pub fn new(fan_out: usize) -> Self {
         Self {
@@ -100,7 +119,7 @@ impl Pairer {
                 break;
             }
             self.early_done += 1;
-            self.rank_targets(a, self.early_done, max_dt);
+            self.rank_targets(a, self.early_done, max_dt, fan_out);
             for &(_, dt, f_b) in self.scratch.iter().take(fan_out) {
                 out.push(Hash {
                     h: pack_hash(a.f, f_b, dt),
@@ -110,8 +129,8 @@ impl Pairer {
         }
     }
 
-    /// Fills `scratch` with the targets of `a` among `peaks[from..]`, strongest first.
-    fn rank_targets(&mut self, a: Peak, from: usize, max_dt: u32) {
+    /// Fills `scratch` with the `keep` strongest targets of `a` among `peaks[from..]`, strongest first.
+    fn rank_targets(&mut self, a: Peak, from: usize, max_dt: u32, keep: usize) {
         self.scratch.clear();
         for b in self.peaks.range(from..) {
             let dt = b.t.saturating_sub(a.t);
@@ -123,9 +142,7 @@ impl Pairer {
             }
             self.scratch.push((b.mag, dt, b.f));
         }
-        // Strongest first; ties: smaller dt, then smaller f_b.
-        self.scratch
-            .sort_by(|x, y| y.0.total_cmp(&x.0).then(x.1.cmp(&y.1)).then(x.2.cmp(&y.2)));
+        select_top(&mut self.scratch, keep);
     }
 
     fn pair_front(&mut self, out: &mut Vec<Hash>) {
@@ -138,7 +155,7 @@ impl Pairer {
             _ => (0, 0),
         };
         self.early_done = self.early_done.saturating_sub(1);
-        self.rank_targets(a, 0, ZONE_DT_MAX);
+        self.rank_targets(a, 0, ZONE_DT_MAX, self.fan_out);
         for &(_, dt, f_b) in self.scratch.iter().take(self.fan_out) {
             if sent > 0 && dt <= early_dt {
                 sent -= 1;
@@ -155,6 +172,28 @@ impl Pairer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(256))]
+
+        /// Many equal magnitudes, small `dt` and `f`: ties decide the order.
+        #[test]
+        fn select_top_equals_full_sort(
+            v in prop::collection::vec(
+                (prop_oneof![Just(1.0f32), Just(2.0f32), Just(2.0f32), Just(3.5f32)], 0u32..6, 0u16..6),
+                0..40,
+            ),
+            keep in 0usize..8,
+        ) {
+            let mut want = v.clone();
+            want.sort_by(target_order);
+            want.truncate(keep);
+            let mut got = v;
+            select_top(&mut got, keep);
+            prop_assert_eq!(got, want);
+        }
+    }
 
     fn pk(t: u32, f: u16, mag: f32) -> Peak {
         Peak { t, f, mag }
