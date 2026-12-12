@@ -18,6 +18,8 @@ pub fn set(e: &Engine, args: Value) -> Result<Value> {
     }
     let a: A = parse(args)?;
     let values = e.ctx.settings.set(&e.ctx.db, &a.patch)?;
+    // The read-ahead sizes itself from the concurrency and memory settings.
+    e.compile.wake_read_ahead();
     e.ctx
         .bus
         .reliable("settings.changed", json!({ "values": values }));
