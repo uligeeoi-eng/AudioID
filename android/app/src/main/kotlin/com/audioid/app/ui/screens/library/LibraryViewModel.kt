@@ -80,7 +80,7 @@ class LibraryViewModel(private val store: AppStore) : ViewModel() {
     private val _ui = MutableStateFlow(LibraryUiState())
     val ui: StateFlow<LibraryUiState> = _ui.asStateFlow()
 
-    val cache = PageCache<TrackRow>(viewModelScope, { it.id }) { offset, limit -> loadPage(offset, limit) }
+    val cache = PageCache<TrackRow>(viewModelScope, { it.id }, startActive = false) { offset, limit -> loadPage(offset, limit) }
 
     private var queryJob: Job? = null
 

@@ -58,7 +58,7 @@ class ViewModelsTest {
 
     // ---------------- Library ----------------
     @Test fun libraryNavigationFilterSortSearch() = runTest {
-        val r = Rig(fast(300)).boot(); val vm = LibraryViewModel(r.store)
+        val r = Rig(fast(300)).boot(); val vm = LibraryViewModel(r.store); vm.cache.setActive(true)
         assertTrue(vm.ui.value.isRoot)
         vm.openAll(); awaitUntil { vm.cache.loaded.value }
         assertEquals(300, vm.cache.total.value)
@@ -75,7 +75,7 @@ class ViewModelsTest {
     }
 
     @Test fun libraryAllMatchingSelectionIsSentAsFilter() = runTest {
-        val r = Rig(fast(500)).boot(); val vm = LibraryViewModel(r.store)
+        val r = Rig(fast(500)).boot(); val vm = LibraryViewModel(r.store); vm.cache.setActive(true)
         vm.openAll(); vm.setFilter(LibFilter.Compiled); awaitUntil { vm.cache.loaded.value }
         vm.toggleAll()
         assertTrue(vm.ui.value.selection is SelectionState.AllMatching)
@@ -120,7 +120,7 @@ class ViewModelsTest {
 
     // ---------------- Compile ----------------
     @Test fun compileTabsAndControls() = runTest {
-        val r = Rig(fast(80).copy(queued = 6)).boot(); val vm = CompileViewModel(r.store)
+        val r = Rig(fast(80).copy(queued = 6)).boot(); val vm = CompileViewModel(r.store); vm.cache.setActive(true)
         awaitUntil { vm.cache.loaded.value }
         assertEquals(6, vm.cache.total.value)
         vm.selectTab(CompileTab.Failed); awaitUntil { vm.cache.loaded.value }
@@ -131,7 +131,7 @@ class ViewModelsTest {
     }
 
     @Test fun compileRemoveFromQueueAndSelectionOnlyOnQueuedTab() = runTest {
-        val r = Rig(fast(80).copy(queued = 5)).boot(); val vm = CompileViewModel(r.store)
+        val r = Rig(fast(80).copy(queued = 5)).boot(); val vm = CompileViewModel(r.store); vm.cache.setActive(true)
         awaitUntil { vm.cache.loaded.value }; vm.cache.ensure(0, 5); awaitUntil { vm.cache.get(0) != null }
         val id = vm.cache.get(0)!!.id
         vm.enterSelection(id); assertNotNull(vm.ui.value.selection)
@@ -145,7 +145,7 @@ class ViewModelsTest {
     @Test fun historySearchDeleteClear() = runTest {
         val r = Rig(fast(60)).boot(); val l = ListenViewModel(r.store)
         l.toggle(); awaitUntil { l.session.value.isNotEmpty() }; l.toggle()
-        val vm = HistoryViewModel(r.store)
+        val vm = HistoryViewModel(r.store); vm.cache.setActive(true)
         awaitUntil { vm.cache.loaded.value && vm.cache.total.value >= 2 }
         vm.cache.ensure(0, 3); awaitUntil { vm.cache.get(0) != null }
         val first = vm.cache.get(0)!!

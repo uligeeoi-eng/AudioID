@@ -27,7 +27,7 @@ class HistoryViewModel(private val store: AppStore) : ViewModel() {
     private val _ui = MutableStateFlow(HistoryUiState())
     val ui: StateFlow<HistoryUiState> = _ui.asStateFlow()
 
-    val cache = PageCache<HistoryRow>(viewModelScope, { it.id }) { offset, limit ->
+    val cache = PageCache<HistoryRow>(viewModelScope, { it.id }, startActive = false) { offset, limit ->
         val q = _ui.value.query.trim()
         val args = jsonOf("offset" to offset, "limit" to limit)
         if (q.isNotEmpty()) args.put("q", q)

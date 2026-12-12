@@ -166,6 +166,13 @@ private fun MainScaffold(store: AppStore) {
         store.navigate.collect { screen -> Route.fromWire(screen)?.let { nav = nav.go(it) } }
     }
 
+    // Only the list on screen loads and reloads; the others note that a reload is due and run it when shown.
+    LaunchedEffect(nav.route) {
+        libraryVm.cache.setActive(nav.route == Route.Library)
+        compileVm.cache.setActive(nav.route == Route.Compile)
+        historyVm.cache.setActive(nav.route == Route.History)
+    }
+
     // Back priority (01 §5): sheets/dialogs consume it themselves; then selection / inner list; then screen hierarchy.
     val backEnabled = when (nav.route) {
         Route.Listen -> false
