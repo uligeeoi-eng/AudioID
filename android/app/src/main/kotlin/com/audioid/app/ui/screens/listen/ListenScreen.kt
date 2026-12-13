@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,6 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -65,6 +65,7 @@ import com.audioid.app.ui.nav.Route
 import com.audioid.app.ui.screens.AppBanners
 import com.audioid.app.ui.screens.BannerActions
 import com.audioid.app.ui.store.AppStore
+import com.audioid.app.ui.theme.AudioShapes
 import com.audioid.app.ui.theme.Ui
 import kotlinx.coroutines.delay
 import kotlin.math.ceil
@@ -92,7 +93,17 @@ fun ListenScreen(
 
     Column(Modifier.fillMaxSize()) {
         Header {
-            Spacer(Modifier.weight(1f))
+            // library size and compile progress, on one line with "History"; opens the library
+            Box(Modifier.weight(1f)) {
+                if (state.stats.total > 0) {
+                    Txt(
+                        stringResource(R.string.home_compiled, state.stats.compiled, state.stats.total),
+                        Modifier.clip(AudioShapes.small).clickable(role = Role.Button, onClick = onOpenLibrary)
+                            .heightIn(min = 48.dp).wrapContentHeight(),
+                        15.sp, color = Ui.c.t2,
+                    )
+                }
+            }
             IconBtn(Ic.Hist, stringResource(R.string.cd_history), label = stringResource(R.string.history_title), onClick = onOpenHistory)
         }
         Column(Modifier.padding(horizontal = 20.dp)) {
@@ -109,7 +120,8 @@ fun ListenScreen(
         }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             // The button sits at the exact centre of this area and never moves. Everything else lives in the space
-            // under it: details scroll there, the state title is pinned just above the navigation bar.
+            // under it: details scroll there, the state title is pinned just above the navigation bar. Idle has no
+            // title, so the details get the whole space.
             val free = (maxHeight / 2 - STAGE_HEIGHT / 2 - 8.dp).coerceAtLeast(0.dp)
             Box(Modifier.align(Alignment.Center)) { Stage(store, run, busy || transitional) { vm.toggle() } }
 
@@ -148,7 +160,7 @@ fun ListenScreen(
                         }
                     }
 
-                    // summary (former Home): library size and compile progress
+                    // summary (former Home): empty library hint and compile queue
                     if (run == ListenRun.Idle) {
                         Column(Modifier.padding(horizontal = 20.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             val q = state.queue
@@ -156,10 +168,6 @@ fun ListenScreen(
                                 AudioCard {
                                     Mut(stringResource(R.string.home_empty))
                                     AudioButton(stringResource(R.string.home_add_songs), Modifier.padding(top = 12.dp)) { onOpenLibrary() }
-                                }
-                            } else {
-                                Row(Modifier.fillMaxWidth().clickable(onClick = onOpenLibrary).padding(horizontal = 4.dp, vertical = 8.dp)) {
-                                    Mut(stringResource(R.string.home_compiled, state.stats.compiled, state.stats.total), Modifier.weight(1f))
                                 }
                             }
                             if (q.state != QueueRun.Idle) {
@@ -185,22 +193,24 @@ fun ListenScreen(
                 }
 
                 // State title: pinned to the bottom. The block keeps room for the sub-line (pause countdown, error), so the
-                // title itself never moves when that line appears.
-                Column(
-                    Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 12.dp).heightIn(min = TITLE_BLOCK_MIN),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    val title = when (run) {
-                        ListenRun.Idle -> stringResource(R.string.listen_idle)
-                        ListenRun.Preparing -> stringResource(R.string.listen_preparing)
-                        ListenRun.Listening -> stringResource(R.string.listen_listening)
-                        ListenRun.Cooldown -> stringResource(R.string.listen_cooldown_label)
-                        ListenRun.Stopping -> stringResource(R.string.listen_stopping)
-                        ListenRun.Error -> stringResource(R.string.listen_error)
+                // title itself never moves when that line appears. Idle has none: the button already says what to do.
+                val title = when (run) {
+                    ListenRun.Idle -> null
+                    ListenRun.Preparing -> R.string.listen_preparing
+                    ListenRun.Listening -> R.string.listen_listening
+                    ListenRun.Cooldown -> R.string.listen_cooldown_label
+                    ListenRun.Stopping -> R.string.listen_stopping
+                    ListenRun.Error -> R.string.listen_error
+                }
+                if (title != null) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 12.dp).heightIn(min = TITLE_BLOCK_MIN),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Txt(stringResource(title), size = 26.sp, weight = FontWeight.SemiBold, align = TextAlign.Center)
+                        if (run == ListenRun.Cooldown) Countdown(state.listen.pauseLeftMs ?: 0L)
+                        if (run == ListenRun.Error && state.listen.errorCode != null) Mut(t.error(state.listen.errorCode!!), Modifier.padding(top = 4.dp), color = Ui.c.er, align = TextAlign.Center)
                     }
-                    Txt(title, size = 26.sp, weight = FontWeight.SemiBold, align = TextAlign.Center)
-                    if (run == ListenRun.Cooldown) Countdown(state.listen.pauseLeftMs ?: 0L)
-                    if (run == ListenRun.Error && state.listen.errorCode != null) Mut(t.error(state.listen.errorCode!!), Modifier.padding(top = 4.dp), color = Ui.c.er, align = TextAlign.Center)
                 }
             }
         }

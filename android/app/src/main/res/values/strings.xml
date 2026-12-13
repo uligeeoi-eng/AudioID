@@ -198,7 +198,6 @@
     <string name="listen_cooldown_label">Пауза після розпізнавання</string>
     <string name="listen_cooldown_seconds">%1$d с</string>
     <string name="listen_error">Помилка слухання</string>
-    <string name="listen_idle">Не слухаю</string>
     <string name="listen_last">Останнє розпізнавання</string>
     <string name="listen_listening">Слухаю…</string>
     <string name="listen_match_line">Звучить з %1$s (%2$s)</string>
