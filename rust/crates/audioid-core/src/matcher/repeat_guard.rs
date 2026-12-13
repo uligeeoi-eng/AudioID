@@ -42,6 +42,7 @@ impl RepeatGuard {
         Self::default()
     }
 
+    #[cfg(test)]
     pub fn clear(&mut self) {
         self.entries.clear();
     }

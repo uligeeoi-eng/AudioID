@@ -30,6 +30,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -159,20 +160,30 @@ private fun MainScaffold(store: AppStore) {
     val settingsVm: SettingsViewModel = viewModel(factory = factory)
 
     var nav by rememberSaveable(stateSaver = NavSaver) { mutableStateOf(NavState()) }
-    val libUi by libraryVm.ui.collectAsStateWithLifecycle()
-    val compUi by compileVm.ui.collectAsStateWithLifecycle()
-    val histUi by historyVm.ui.collectAsStateWithLifecycle()
+    // Not read here: only `backEnabled` below depends on it, so the scaffold is not redrawn for every library state change.
+    val libUiState = libraryVm.ui.collectAsStateWithLifecycle()
 
     // `app.navigate` from Kotlin (notification tap): "home" maps to Listen
     LaunchedEffect(store) {
         store.navigate.collect { screen -> Route.fromWire(screen)?.let { nav = nav.go(it) } }
     }
 
+    // Only the list on screen loads and reloads; the others note that a reload is due and run it when shown.
+    LaunchedEffect(nav.route) {
+        libraryVm.cache.setActive(nav.route == Route.Library)
+        compileVm.cache.setActive(nav.route == Route.Compile)
+        historyVm.cache.setActive(nav.route == Route.History)
+    }
+
     // Back priority (01 §5): sheets/dialogs consume it themselves; then selection / inner list; then screen hierarchy.
-    val backEnabled = when (nav.route) {
-        Route.Listen -> false
-        Route.Library -> !libUi.isRoot || libUi.selection != null || libUi.collectionSelection != null
-        else -> true
+    val backEnabled by remember {
+        derivedStateOf {
+            when (nav.route) {
+                Route.Listen -> false
+                Route.Library -> libUiState.value.let { !it.isRoot || it.selection != null || it.collectionSelection != null }
+                else -> true
+            }
+        }
     }
     BackHandler(enabled = backEnabled) {
         val consumed = when (nav.route) {

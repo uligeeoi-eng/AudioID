@@ -12,9 +12,3 @@ codegen-units = 1
 opt-level = 3
 strip = "symbols"
 panic = "unwind"          # required by catch_unwind at the JNI boundary (D-28, D-34); "abort" is forbidden
-
-# Same as release but keeps symbols: CI archives this .so for ndk-stack (02 §1.1).
-[profile.release-symbols]
-inherits = "release"
-strip = "none"
-debug = "line-tables-only"

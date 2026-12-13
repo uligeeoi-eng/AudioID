@@ -41,7 +41,7 @@ class SystemPortImpl(
         algoVersion?.let { return it }
         val r = invoker.invoke("diag.info")
         val versions = (r as? CoreResult.Ok)?.data?.optJSONObject("versions")
-        val v = versions?.optInt("algo_version", versions.optInt("algo", DEFAULT_ALGO_VERSION)) ?: return DEFAULT_ALGO_VERSION
+        val v = versions?.optInt("algo", DEFAULT_ALGO_VERSION) ?: return DEFAULT_ALGO_VERSION
         algoVersion = v
         return v
     }

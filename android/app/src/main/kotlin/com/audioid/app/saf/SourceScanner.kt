@@ -2,6 +2,7 @@ package com.audioid.app.saf
 
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.OpenableColumns
 import com.audioid.app.api.CoreResult
@@ -18,9 +19,27 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
+/** `content://a/tree/<id>` for a document URI made by `buildDocumentUriUsingTree`; null for a single-file URI. */
+internal fun treePrefix(uri: String): String? {
+    val tree = uri.indexOf("/tree/")
+    if (tree < 0) return null
+    val doc = uri.indexOf("/document/", tree)
+    return if (doc < 0) null else uri.substring(0, doc)
+}
+
+/**
+ * Size and mtime from a folder listing. The listing puts 0 where the provider gave nothing, so 0 keeps the
+ * stored value; otherwise the whole library would look "changed" on a provider without sizes.
+ */
+internal fun mergeListed(storedSize: Long, storedMtime: Long, e: DocEntry): Pair<Long, Long> =
+    (if (e.size > 0L) e.size else storedSize) to (if (e.mtime > 0L) e.mtime else storedMtime)
+
 /**
  * `library.scan_sources` (03 §6.4): pages through `library.list_sources`, checks every source on the
  * Android side and reports back with `library.apply_source_scan`. Rust decides what "changed/missing" means.
+ *
+ * Files of a folder library are looked up in one listing of their tree per scan (one provider call per
+ * directory) instead of one provider call per file; a file the listing does not show is probed on its own.
  */
 class SourceScanner(
     private val ctx: Context,
@@ -36,11 +55,12 @@ class SourceScanner(
             var checked = 0
             var missing = 0
             var changed = 0
+            val listings = HashMap<String, Map<String, DocEntry>?>()
             while (true) {
                 val page = invoker.invoke("library.list_sources", jsonOf("after_id" to after, "limit" to PAGE))
                 if (page !is CoreResult.Ok) return page
                 val items = page.data.optJSONArray("items") ?: JSONArray()
-                val results = withContext(Dispatchers.IO) { probeAll(items) }
+                val results = withContext(Dispatchers.IO) { probeAll(items, listings) }
                 if (results.length() > 0) {
                     val applied = invoker.invoke("library.apply_source_scan", jsonOf("items" to results))
                     if (applied !is CoreResult.Ok) return applied
@@ -57,13 +77,36 @@ class SourceScanner(
         }
     }
 
-    private fun probeAll(items: JSONArray): JSONArray {
+    private fun probeAll(items: JSONArray, listings: MutableMap<String, Map<String, DocEntry>?>): JSONArray {
+        listTreesWithManyItems(items, listings)
         val out = JSONArray()
-        for (i in 0 until items.length()) out.put(probe(items.getJSONObject(i)))
+        for (i in 0 until items.length()) out.put(probe(items.getJSONObject(i), listings))
         return out
     }
 
-    private fun probe(item: JSONObject): JSONObject {
+    /** Lists each tree that has [TREE_LIST_MIN]+ items on this page, once per scan; a failed listing is remembered as null. */
+    private fun listTreesWithManyItems(items: JSONArray, listings: MutableMap<String, Map<String, DocEntry>?>) {
+        val perTree = HashMap<String, Int>()
+        for (i in 0 until items.length()) {
+            val o = items.getJSONObject(i)
+            if (o.optString("kind", "") == "staged") continue
+            val prefix = treePrefix(o.getString("uri")) ?: continue
+            if (prefix !in listings) perTree[prefix] = (perTree[prefix] ?: 0) + 1
+        }
+        for ((prefix, n) in perTree) if (n >= TREE_LIST_MIN) listings[prefix] = listTree(prefix)
+    }
+
+    private fun listTree(prefix: String): Map<String, DocEntry>? = try {
+        val tree = Uri.parse(prefix)
+        val found = DocumentScanner(ContentResolverChildSource(ctx.contentResolver, tree))
+            .scan(DocumentsContract.getTreeDocumentId(tree))
+        found.entries.associateBy { DocumentsContract.buildDocumentUriUsingTree(tree, it.docId).toString() }
+    } catch (e: Exception) {
+        log.d(TAG, "tree listing failed, probing files one by one", e)
+        null
+    }
+
+    private fun probe(item: JSONObject, listings: Map<String, Map<String, DocEntry>?>): JSONObject {
         val id = item.getLong("id")
         val uri = item.getString("uri")
         val storedSize = item.optLong("size_bytes", 0L)
@@ -74,6 +117,11 @@ class SourceScanner(
             // the private copy is immutable: keep the stored mtime so a copy is never reported as "changed"
             val f = File(uri)
             return jsonOf("id" to id, "exists" to f.exists(), "size" to (if (f.exists()) f.length() else storedSize), "mtime" to storedMtime)
+        }
+        val listed = treePrefix(uri)?.let { listings[it] }?.get(uri)
+        if (listed != null) {
+            val (size, mtime) = mergeListed(storedSize, storedMtime, listed)
+            return jsonOf("id" to id, "exists" to true, "size" to size, "mtime" to mtime)
         }
         return try {
             val projection = arrayOf(OpenableColumns.SIZE, Document.COLUMN_LAST_MODIFIED)
@@ -103,5 +151,6 @@ class SourceScanner(
     private companion object {
         const val TAG = "scan"
         const val PAGE = 500
+        const val TREE_LIST_MIN = 50
     }
 }

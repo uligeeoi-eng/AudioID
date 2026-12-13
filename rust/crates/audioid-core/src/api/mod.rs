@@ -20,6 +20,7 @@ pub const MAX_REQUEST_BYTES: usize = 4 * 1024 * 1024;
 pub type Handler = fn(&Engine, Value) -> Result<Value>;
 
 /// Every command the Rust side implements (R, K→R and the internal ones of 00 §8.3a).
+#[cfg(test)]
 pub const COMMANDS: &[&str] = &[
     "app.snapshot",
     "settings.get",

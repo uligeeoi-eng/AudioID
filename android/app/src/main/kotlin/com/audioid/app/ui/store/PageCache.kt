@@ -16,6 +16,9 @@ data class PageResult<T>(val total: Int, val rows: List<T>)
  * Paged row cache for `PagedLazyList` (01 §7.1): pages of 100, LRU of 8 pages, at most 2 requests in flight,
  * no duplicate request for a page, `total` refreshed from every response, stale-while-revalidate invalidation.
  * [loader] returns null on failure (the list then shows a "Повторити" block).
+ *
+ * A list that is not on screen is [setActive] false: [invalidate] and [markStale] only remember that a reload is due
+ * (invalidate is the stronger one) and [setActive] true runs it once, so hidden lists send no requests.
  */
 class PageCache<T>(
     private val scope: CoroutineScope,
@@ -23,6 +26,7 @@ class PageCache<T>(
     val pageSize: Int = 100,
     private val maxPages: Int = 8,
     private val staleDebounceMs: Long = 250,
+    startActive: Boolean = true,
     private val loader: suspend (offset: Int, limit: Int) -> PageResult<T>?,
 ) {
     private val lock = Any()
@@ -35,6 +39,9 @@ class PageCache<T>(
     private var rangeFirst = 0
     private var rangeLast = 0
     private var staleJob: Job? = null
+    private var active = startActive
+    private var reloadDue = false
+    private var staleDue = false
 
     private val _total = MutableStateFlow(0)
     private val _version = MutableStateFlow(0L)
@@ -68,9 +75,23 @@ class PageCache<T>(
         need.forEach { fetch(it) }
     }
 
+    /** The list became visible (true) or hidden (false); showing it runs the reload that was postponed, once. */
+    fun setActive(active: Boolean) {
+        val reload: Boolean
+        val stale: Boolean
+        synchronized(lock) {
+            this.active = active
+            reload = active && reloadDue
+            stale = active && staleDue && !reloadDue
+            if (active) { reloadDue = false; staleDue = false }
+        }
+        if (reload) invalidate() else if (stale) markStale()
+    }
+
     /** Query/sort/filter/collection changed: drop everything and load the first page. */
     fun invalidate() {
         synchronized(lock) {
+            if (!active) { reloadDue = true; return }
             gen++
             pages.clear(); inFlight.clear()
             rangeFirst = 0; rangeLast = 0
@@ -83,16 +104,18 @@ class PageCache<T>(
 
     /** `libraryRev`/`historyRev` changed: keep old rows, reload only the visible pages (debounced). */
     fun markStale() {
+        synchronized(lock) { if (!active) { staleDue = true; return } }
         staleJob?.cancel()
         staleJob = scope.launch {
             delay(staleDebounceMs)
             val visible = synchronized(lock) {
+                if (!active) { staleDue = true; return@synchronized null }   // hidden while waiting: reload when shown
                 val from = rangeFirst / pageSize
                 val to = rangeLast / pageSize
                 pages.keys.retainAll((from..to).toSet())   // off-screen pages reload lazily when scrolled to
                 (from..to).toList()
             }
-            visible.forEach { fetch(it) }
+            visible?.forEach { fetch(it) }
         }
     }
 

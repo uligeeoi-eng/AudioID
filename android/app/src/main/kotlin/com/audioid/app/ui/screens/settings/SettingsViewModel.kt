@@ -16,7 +16,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.update
@@ -44,7 +46,8 @@ class SettingsViewModel(private val store: AppStore, private val debounceMs: Lon
     private var patch = LinkedHashMap<String, Any?>()
     private var sendJob: Job? = null
 
-    val settings: StateFlow<SettingsState> = combine(store.state, pending) { s, p -> s.settings.withValues(p) }
+    // Only the settings part of the app state matters here; other changes (library revision, queue) must not rebuild it.
+    val settings: StateFlow<SettingsState> = combine(store.state.map { it.settings }.distinctUntilChanged(), pending) { s, p -> s.withValues(p) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, SettingsState.EMPTY)
 
     init {
@@ -81,8 +84,6 @@ class SettingsViewModel(private val store: AppStore, private val debounceMs: Lon
             it.copy(diag = DiagInfo(r.data.optString("abi"), r.data.optLong("free_storage_bytes"), r.data.optBoolean("battery_optimized")))
         }
     }
-
-    fun refreshDiag() { viewModelScope.launch { loadDiag() } }
 
     // ---- backup ----
     fun createBackup() = run("backup_export") {

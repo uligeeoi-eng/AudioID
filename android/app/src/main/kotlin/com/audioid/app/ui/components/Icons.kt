@@ -37,5 +37,4 @@ object Ic {
     val Close by lazy { vec("close", "M6 6l12 12M18 6L6 18") }
     val Check by lazy { vec("check", "M5 12l5 5 9-10") }
     val Warn by lazy { vec("warn", "M12 3l10 18H2zM12 10v5M12 18h.01") }
-    val Stop by lazy { vec("stop", "M7 7h10v10H7z") }
 }

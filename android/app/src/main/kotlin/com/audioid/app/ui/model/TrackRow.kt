@@ -8,6 +8,9 @@ enum class TrackStatus(val wire: String) {
     New("new"), Queued("queued"), Compiling("compiling"), Compiled("compiled"),
     Failed("failed"), Outdated("outdated"), Duplicate("duplicate");
 
+    /** A plain "Compile" makes sense (never compiled, failed, or built by an older algorithm). */
+    val canCompile: Boolean get() = this == New || this == Failed || this == Outdated
+
     companion object {
         fun from(s: String?): TrackStatus = values().firstOrNull { it.wire == s } ?: New
     }

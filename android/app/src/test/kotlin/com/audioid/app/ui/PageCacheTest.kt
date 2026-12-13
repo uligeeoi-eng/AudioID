@@ -92,4 +92,48 @@ class PageCacheTest {
         assertEquals("r3", c.get(3)?.v)            // refreshed from the loader
         scope.cancel()
     }
+
+    private fun hiddenCache(calls: MutableList<Int>) =
+        PageCache<Row>(scope, { it.id }, startActive = false, staleDebounceMs = 10) { offset, limit ->
+            synchronized(calls) { calls.add(offset) }
+            PageResult(1000, (offset until minOf(offset + limit, 1000)).map { Row(it.toLong(), "r$it") })
+        }
+
+    @Test fun inactiveCacheDoesNotCallLoader() = runTest {
+        val calls = ArrayList<Int>()
+        val c = hiddenCache(calls)
+        c.invalidate(); c.markStale()
+        delay(150)
+        synchronized(calls) { assertTrue("loader called while hidden: $calls", calls.isEmpty()) }
+        assertTrue(!c.loaded.value)
+        scope.cancel()
+    }
+
+    @Test fun activationRunsDeferredReloadOnce() = runTest {
+        val calls = ArrayList<Int>()
+        val c = hiddenCache(calls)
+        c.invalidate(); c.markStale(); c.markStale()      // invalidate is stronger than markStale
+        c.setActive(true)
+        awaitUntil { c.loaded.value }
+        delay(150)
+        synchronized(calls) { assertEquals("one reload, not three", listOf(0), calls.toList()) }
+        c.setActive(false); c.setActive(true)             // nothing pending: nothing to run
+        delay(100)
+        synchronized(calls) { assertEquals(listOf(0), calls.toList()) }
+        scope.cancel()
+    }
+
+    @Test fun activationAfterOnlyStaleReloadsVisiblePages() = runTest {
+        val calls = ArrayList<Int>()
+        val c = hiddenCache(calls)
+        c.setActive(true); c.invalidate(); awaitUntil { c.loaded.value }
+        c.ensure(0, 20); delay(50)
+        c.setActive(false)
+        val before = synchronized(calls) { calls.size }
+        c.markStale(); delay(100)
+        synchronized(calls) { assertEquals("hidden: no request", before, calls.size) }
+        c.setActive(true); delay(150)
+        synchronized(calls) { assertEquals("shown: the visible page reloads once", before + 1, calls.size) }
+        scope.cancel()
+    }
 }

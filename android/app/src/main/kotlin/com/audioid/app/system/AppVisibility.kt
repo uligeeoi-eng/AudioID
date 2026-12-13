@@ -4,7 +4,6 @@ import android.app.Activity
 import android.app.Application
 import android.os.Bundle
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -15,7 +14,6 @@ class AppVisibility : Application.ActivityLifecycleCallbacks {
     private val started = AtomicInteger(0)
     private val state = MutableStateFlow(false)
 
-    val flow: StateFlow<Boolean> get() = state
     val visible: Boolean get() = state.value
 
     override fun onActivityStarted(activity: Activity) {

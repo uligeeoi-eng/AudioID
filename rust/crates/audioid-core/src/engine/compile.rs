@@ -13,7 +13,7 @@ use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 
@@ -32,7 +32,9 @@ use crate::params::ALGO_VERSION;
 
 const WATCHDOG: Duration = Duration::from_secs(60);
 /// How often the read-ahead thread re-checks the queue while it waits for room.
-const READ_AHEAD_POLL: Duration = Duration::from_millis(5);
+/// How long a full read-ahead sleeps at most: everything that frees room wakes it at once, this only
+/// covers what no wake-up announces (a changed limit is announced too; this is the safety net).
+const READ_AHEAD_WAIT: Duration = Duration::from_millis(200);
 
 /// What a decoder reads: the host's file, or the bytes of a track read ahead of time.
 pub trait Source: Read + Seek + Send + Sync {}
@@ -133,6 +135,12 @@ struct ReadAhead {
     /// Tracks a worker took from `ready` (tests check that the read-ahead was used).
     #[cfg(test)]
     taken: u64,
+    /// Counts every event that may have made room (or stopped the queue); a pass that saw an older
+    /// number than the current one must not sleep, because the wake-up it would wait for already came.
+    wake_gen: u64,
+    /// Passes `read_ahead_step` made (tests check that a full read-ahead sleeps instead of polling).
+    #[cfg(test)]
+    passes: u64,
 }
 
 /// Result of one read-ahead pass: keep going, nothing left to read, or the queue is no longer running.
@@ -162,6 +170,8 @@ pub struct CompileEngine {
     item_cancel: Mutex<HashSet<i64>>,
     shutdown: AtomicBool,
     ahead: Mutex<ReadAhead>,
+    /// Signalled with `ahead` when room appears or the queue stops (`wake_read_ahead`).
+    ahead_cv: Condvar,
 }
 
 impl CompileEngine {
@@ -181,14 +191,11 @@ impl CompileEngine {
             item_cancel: Mutex::new(HashSet::new()),
             shutdown: AtomicBool::new(false),
             ahead: Mutex::new(ReadAhead::default()),
+            ahead_cv: Condvar::new(),
         })
     }
 
     // ---------------------------------------------------------------- state
-
-    pub fn state_name(&self) -> &'static str {
-        self.q.lock().state.as_str()
-    }
 
     pub fn is_idle(&self) -> bool {
         self.q.lock().state == QState::Idle
@@ -251,11 +258,8 @@ impl CompileEngine {
             let (mut queued, mut skipped) = (0u32, 0u32);
             for id in ids {
                 let row: Option<(String, String)> = tx
-                    .query_row(
-                        "SELECT status, uri_kind FROM tracks WHERE id = ?1",
-                        [id],
-                        |r| Ok((r.get(0)?, r.get(1)?)),
-                    )
+                    .prepare_cached("SELECT status, uri_kind FROM tracks WHERE id = ?1")?
+                    .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))
                     .optional()?;
                 let Some((status, kind)) = row else {
                     skipped += 1;
@@ -269,10 +273,10 @@ impl CompileEngine {
                     continue;
                 }
                 next_pos += 1;
-                tx.execute(
+                tx.prepare_cached(
                     "UPDATE tracks SET status = 'queued', queue_pos = ?1 WHERE id = ?2",
-                    params![next_pos, id],
-                )?;
+                )?
+                .execute(params![next_pos, id])?;
                 queued += 1;
             }
             Ok((queued, skipped))
@@ -355,6 +359,7 @@ impl CompileEngine {
                 q.state = QState::Paused;
             }
         }
+        self.wake_read_ahead();
         self.set_desired("paused");
         self.emit_state();
         Ok(self.state_json())
@@ -363,6 +368,7 @@ impl CompileEngine {
     /// `queue.cancel`: abort the current files, every `queued` row goes back to its derived status.
     pub fn cancel(&self) -> Result<Value> {
         self.cancel_all.store(true, Ordering::SeqCst);
+        self.wake_read_ahead();
         let finalize_now = {
             let mut q = self.q.lock();
             if q.workers == 0 {
@@ -421,9 +427,8 @@ impl CompileEngine {
         self.ctx.db.tx(|tx| {
             for id in ids {
                 let st: Option<String> = tx
-                    .query_row("SELECT status FROM tracks WHERE id = ?1", [id], |r| {
-                        r.get(0)
-                    })
+                    .prepare_cached("SELECT status FROM tracks WHERE id = ?1")?
+                    .query_row([id], |r| r.get(0))
                     .optional()?;
                 match st.as_deref() {
                     Some("queued") => {
@@ -486,7 +491,8 @@ impl CompileEngine {
             };
             for id in &ids {
                 pos += 1;
-                tx.execute("UPDATE tracks SET status = 'queued', queue_pos = ?1, attempts = attempts + 1 WHERE id = ?2", params![pos, id])?;
+                tx.prepare_cached("UPDATE tracks SET status = 'queued', queue_pos = ?1, attempts = attempts + 1 WHERE id = ?2")?
+                    .execute(params![pos, id])?;
             }
             Ok(ids.len())
         })?;
@@ -505,6 +511,7 @@ impl CompileEngine {
     pub fn shutdown(&self) {
         self.shutdown.store(true, Ordering::SeqCst);
         self.cancel_all.store(true, Ordering::SeqCst);
+        self.wake_read_ahead();
         let deadline = Instant::now() + Duration::from_secs(3);
         while Instant::now() < deadline && self.q.lock().workers > 0 {
             std::thread::sleep(Duration::from_millis(10));
@@ -604,16 +611,20 @@ impl CompileEngine {
 
     /// One pass of the read-ahead: wait for room, read one track, or find that there is nothing to do.
     fn read_ahead_step(&self) -> Step {
+        #[cfg(test)]
+        {
+            self.ahead.lock().passes += 1;
+        }
         if !self.read_ahead_wanted() {
             return Step::Stopped;
         }
         let (ahead, budget) = self.read_ahead_limits();
-        let (count, held) = {
+        let (count, held, seen) = {
             let a = self.ahead.lock();
-            (a.ready.len(), a.bytes)
+            (a.ready.len(), a.bytes, a.wake_gen)
         };
         if count >= ahead {
-            std::thread::sleep(READ_AHEAD_POLL);
+            self.wait_for_room(seen);
             return Step::Continue;
         }
         let Some(next) = self.reserve_next_read() else {
@@ -625,12 +636,27 @@ impl CompileEngine {
         }
         if held + next.size > budget {
             self.unreserve(next.id);
-            std::thread::sleep(READ_AHEAD_POLL);
+            self.wait_for_room(seen);
             return Step::Continue;
         }
         let data = self.read_whole(&next, budget - held);
         self.finish_read(next.id, data, budget);
         Step::Continue
+    }
+
+    /// Tells the read-ahead thread that room appeared or the queue stopped. Never call it while holding `q`.
+    pub(crate) fn wake_read_ahead(&self) {
+        self.ahead.lock().wake_gen += 1;
+        self.ahead_cv.notify_all();
+    }
+
+    /// Sleeps until `wake_read_ahead` is called, at most `READ_AHEAD_WAIT`; returns at once if it was
+    /// called since the pass that saw `seen` began.
+    fn wait_for_room(&self, seen: u64) {
+        let mut a = self.ahead.lock();
+        if a.wake_gen == seen {
+            self.ahead_cv.wait_for(&mut a, READ_AHEAD_WAIT);
+        }
     }
 
     /// The first queued track (in queue order) that is neither read ahead nor held; marks it busy.
@@ -716,22 +742,32 @@ impl CompileEngine {
 
     /// Frees a track's reservation and its bytes once the worker that held them is done.
     fn release_read_ahead(&self, id: i64, held: u64) {
-        let mut a = self.ahead.lock();
-        a.busy.remove(&id);
-        a.bytes = a.bytes.saturating_sub(held);
+        {
+            let mut a = self.ahead.lock();
+            a.busy.remove(&id);
+            a.bytes = a.bytes.saturating_sub(held);
+        }
+        self.wake_read_ahead();
     }
 
     /// Drops a read-ahead copy of a track that a worker is about to read itself.
     fn drop_ready(&self, id: i64) {
-        let mut a = self.ahead.lock();
-        let ReadAhead {
-            ready, busy, bytes, ..
-        } = &mut *a;
-        if let Some(pos) = ready.iter().position(|(rid, _)| *rid == id) {
-            if let Some((_, data)) = ready.remove(pos) {
-                *bytes = bytes.saturating_sub(data.len() as u64);
+        let dropped = {
+            let mut a = self.ahead.lock();
+            let ReadAhead {
+                ready, busy, bytes, ..
+            } = &mut *a;
+            let pos = ready.iter().position(|(rid, _)| *rid == id);
+            if let Some(pos) = pos {
+                if let Some((_, data)) = ready.remove(pos) {
+                    *bytes = bytes.saturating_sub(data.len() as u64);
+                }
+                busy.remove(&id);
             }
-            busy.remove(&id);
+            pos.is_some()
+        };
+        if dropped {
+            self.wake_read_ahead();
         }
     }
 
@@ -804,6 +840,7 @@ impl CompileEngine {
             let Some((id, data)) = next else {
                 break;
             };
+            self.wake_read_ahead(); // a place in the queue is free; the bytes follow with the release
             let claimed: Option<String> = self
                 .ctx
                 .db
@@ -1339,6 +1376,16 @@ mod tests {
         fn read_ahead_taken(&self) -> u64 {
             self.ahead.lock().taken
         }
+
+        /// Tracks that wait in the read-ahead queue for a worker.
+        fn read_ahead_waiting(&self) -> usize {
+            self.ahead.lock().ready.len()
+        }
+
+        /// Passes the read-ahead thread has made so far.
+        fn read_ahead_passes(&self) -> u64 {
+            self.ahead.lock().passes
+        }
     }
 
     fn queue_state(e: &TestEngine) -> Value {
@@ -1422,6 +1469,34 @@ mod tests {
             e.call("library.stats", json!({})).unwrap()["by_status"]["compiled"],
             4
         );
+        e.wait_until(|| e.engine.compile.read_ahead_bytes() == 0);
+    }
+
+    #[test]
+    fn full_read_ahead_waits_instead_of_polling() {
+        let e = TestEngine::new();
+        // One worker, so one track may wait: the slow one compiles, the next one fills the read-ahead.
+        e.call("settings.set", json!({"patch": {"compile.concurrency": 1}}))
+            .unwrap();
+        let ids = e.import_files(&[("slow.mp3", TestFile::Slow), ("b.mp3", TestFile::Music(2))]);
+        e.call("queue.add", json!({"selection": {"ids": ids}}))
+            .unwrap();
+        e.call("queue.start", json!({})).unwrap();
+        e.wait_until(|| {
+            e.call("queue.state", json!({})).unwrap()["current"]["id"] == json!(ids[0])
+                && e.engine.compile.read_ahead_waiting() == 1
+        });
+        // Let the passes that were already under way finish.
+        std::thread::sleep(Duration::from_millis(50));
+        let before = e.engine.compile.read_ahead_passes();
+        std::thread::sleep(Duration::from_millis(200));
+        let made = e.engine.compile.read_ahead_passes() - before;
+        assert!(
+            made <= 2,
+            "a full read-ahead must wait for a signal, not poll: {made} passes in 200 ms"
+        );
+        e.call("queue.cancel", json!({})).unwrap();
+        e.wait_queue_idle();
         e.wait_until(|| e.engine.compile.read_ahead_bytes() == 0);
     }
 

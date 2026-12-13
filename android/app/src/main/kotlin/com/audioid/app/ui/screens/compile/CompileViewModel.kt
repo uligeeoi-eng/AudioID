@@ -39,7 +39,7 @@ class CompileViewModel(private val store: AppStore) : ViewModel() {
     private val _ui = MutableStateFlow(CompileUiState())
     val ui: StateFlow<CompileUiState> = _ui.asStateFlow()
 
-    val cache = PageCache<TrackRow>(viewModelScope, { it.id }) { offset, limit ->
+    val cache = PageCache<TrackRow>(viewModelScope, { it.id }, startActive = false) { offset, limit ->
         val t = _ui.value.tab
         val args = jsonOf(
             "statuses" to JSONArray(t.statuses),

@@ -60,7 +60,7 @@ impl Engine {
     ) -> Result<Self> {
         let paths = Paths::new(cfg.data_dir.clone());
         paths.create_all()?;
-        crate::logging::init(&paths.logs, &cfg.log_level, cfg.debug, host.clone());
+        crate::logging::init(&paths.logs, &cfg.log_level, cfg.debug);
 
         let now = now_ms();
         let opened = Db::open(&paths.root, now)?;

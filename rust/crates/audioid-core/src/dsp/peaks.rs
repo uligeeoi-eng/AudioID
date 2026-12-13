@@ -94,23 +94,20 @@ impl PeakDetector {
         let t_lo = c.saturating_sub(PEAK_NB_T as u64);
         let t_hi = (c + PEAK_NB_T as u64).min(self.next_t.saturating_sub(1));
 
-        let mut tmax = [f32::NEG_INFINITY; N_BINS];
-        for t in t_lo..=t_hi {
-            let row = &self.fmax[(t % RING as u64) as usize * N_BINS..][..N_BINS];
-            for f in BIN_LO..=BIN_HI {
-                if row[f] > tmax[f] {
-                    tmax[f] = row[f];
-                }
-            }
-        }
-
         let center = &self.ring[slot_c * N_BINS..][..N_BINS];
+        let fmax_c = &self.fmax[slot_c * N_BINS..][..N_BINS];
         for f in BIN_LO..=BIN_HI {
             let v = center[f];
-            if v < PEAK_FLOOR_DB || v < tmax[f] {
+            // Candidates first (R3): `fmax_c[f]` already includes `v`, so `v < fmax_c[f]` means a
+            // stronger cell in the same frame's window. Only the few bins that survive both cheap
+            // tests are compared with the other frames of the window.
+            if v < PEAK_FLOOR_DB || v < fmax_c[f] {
                 continue;
             }
-            if self.has_smaller_equal(c, f, v, t_lo) {
+            let beaten = (t_lo..=t_hi)
+                .filter(|&t| t != c)
+                .any(|t| self.fmax[(t % RING as u64) as usize * N_BINS + f] > v);
+            if beaten || self.has_smaller_equal(c, f, v, t_lo) {
                 continue;
             }
             out.push(Peak {
@@ -140,6 +137,7 @@ impl PeakDetector {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     const BG: f32 = 0.0;
 
@@ -225,6 +223,187 @@ mod tests {
     fn silent_frames_give_no_peaks() {
         let frames = vec![vec![f32::NEG_INFINITY; N_BINS]; 50];
         assert!(run(&frames).is_empty());
+    }
+
+    /// The detector as it was before the candidate-first check (R3): every bin of every window
+    /// frame is max-ed first. Kept as the oracle for `peaks_match_reference_detector`.
+    mod reference {
+        use super::super::*;
+
+        pub struct ReferenceDetector {
+            ring: Vec<f32>,
+            fmax: Vec<f32>,
+            silent: Vec<bool>,
+            next_t: u64,
+        }
+
+        impl ReferenceDetector {
+            pub fn new() -> Self {
+                Self {
+                    ring: vec![f32::NEG_INFINITY; RING * N_BINS],
+                    fmax: vec![f32::NEG_INFINITY; RING * N_BINS],
+                    silent: vec![true; RING],
+                    next_t: 0,
+                }
+            }
+
+            pub fn push_frame(&mut self, w: &[f32], out: &mut Vec<Peak>) {
+                let k = self.next_t;
+                let slot = (k % RING as u64) as usize;
+                let base = slot * N_BINS;
+                self.ring[base..base + N_BINS].copy_from_slice(&w[..N_BINS]);
+                let silent = w[..N_BINS].iter().all(|v| *v == f32::NEG_INFINITY);
+                self.silent[slot] = silent;
+                for f in BIN_LO..=BIN_HI {
+                    self.fmax[base + f] = if silent {
+                        f32::NEG_INFINITY
+                    } else {
+                        let lo = f.saturating_sub(PEAK_NB_F);
+                        let hi = (f + PEAK_NB_F).min(N_BINS - 1);
+                        let mut m = f32::NEG_INFINITY;
+                        for &v in &self.ring[base + lo..=base + hi] {
+                            if v > m {
+                                m = v;
+                            }
+                        }
+                        m
+                    };
+                }
+                self.next_t += 1;
+                if k >= PEAK_NB_T as u64 {
+                    self.eval_center(k - PEAK_NB_T as u64, out);
+                }
+            }
+
+            pub fn flush(&mut self, out: &mut Vec<Peak>) {
+                let first = self.next_t.saturating_sub(PEAK_NB_T as u64);
+                for c in first..self.next_t {
+                    self.eval_center(c, out);
+                }
+            }
+
+            fn eval_center(&self, c: u64, out: &mut Vec<Peak>) {
+                let slot_c = (c % RING as u64) as usize;
+                if self.silent[slot_c] {
+                    return;
+                }
+                let t_lo = c.saturating_sub(PEAK_NB_T as u64);
+                let t_hi = (c + PEAK_NB_T as u64).min(self.next_t.saturating_sub(1));
+                let mut tmax = [f32::NEG_INFINITY; N_BINS];
+                for t in t_lo..=t_hi {
+                    let row = &self.fmax[(t % RING as u64) as usize * N_BINS..][..N_BINS];
+                    for f in BIN_LO..=BIN_HI {
+                        if row[f] > tmax[f] {
+                            tmax[f] = row[f];
+                        }
+                    }
+                }
+                let center = &self.ring[slot_c * N_BINS..][..N_BINS];
+                for f in BIN_LO..=BIN_HI {
+                    let v = center[f];
+                    if v < PEAK_FLOOR_DB || v < tmax[f] {
+                        continue;
+                    }
+                    if self.has_smaller_equal(c, f, v, t_lo) {
+                        continue;
+                    }
+                    out.push(Peak {
+                        t: c as u32,
+                        f: f as u16,
+                        mag: v,
+                    });
+                }
+            }
+
+            fn has_smaller_equal(&self, c: u64, f: usize, v: f32, t_lo: u64) -> bool {
+                let f_lo = f.saturating_sub(PEAK_NB_F);
+                let f_hi = (f + PEAK_NB_F).min(N_BINS - 1);
+                for t in t_lo..=c {
+                    let row = &self.ring[(t % RING as u64) as usize * N_BINS..][..N_BINS];
+                    let f_end = if t == c { f } else { f_hi + 1 };
+                    if row[f_lo..f_end.max(f_lo)].contains(&v) {
+                        return true;
+                    }
+                }
+                false
+            }
+        }
+    }
+
+    fn cell() -> impl Strategy<Value = f32> {
+        prop_oneof![
+            20 => Just(0.0f32),
+            3 => Just(PEAK_FLOOR_DB),
+            3 => Just(PEAK_FLOOR_DB + 4.0),
+            2 => Just(PEAK_FLOOR_DB - 0.01),
+            1 => Just(f32::NEG_INFINITY),
+            1 => 8.0f32..40.0,
+        ]
+    }
+
+    /// Frames with plateaus, values on and just under the floor, `-inf` cells and silent frames.
+    fn frames() -> impl Strategy<Value = Vec<Vec<f32>>> {
+        (30usize..70).prop_flat_map(|n| {
+            prop::collection::vec(
+                prop_oneof![
+                    1 => Just(vec![f32::NEG_INFINITY; N_BINS]),
+                    6 => prop::collection::vec(cell(), N_BINS),
+                ],
+                n,
+            )
+        })
+    }
+
+    /// Quiet frames with a few bumps of equal height: ties across frames and bins decide which
+    /// peak survives, which dense noise almost never produces.
+    fn sparse_frames() -> impl Strategy<Value = Vec<Vec<f32>>> {
+        (30usize..70).prop_flat_map(|n| {
+            let bump = (
+                0..n,
+                BIN_LO - 2..BIN_HI + 3,
+                prop_oneof![
+                    Just(PEAK_FLOOR_DB),
+                    Just(12.0f32),
+                    Just(12.0f32),
+                    Just(20.0f32)
+                ],
+            );
+            prop::collection::vec(bump, 5..60).prop_map(move |bumps| {
+                let mut fr = vec![vec![BG; N_BINS]; n];
+                for (t, f, v) in bumps {
+                    fr[t][f] = v;
+                }
+                fr
+            })
+        })
+    }
+
+    fn reference_peaks(fr: &[Vec<f32>]) -> Vec<Peak> {
+        let mut want = Vec::new();
+        let mut d = reference::ReferenceDetector::new();
+        for f in fr {
+            d.push_frame(f, &mut want);
+        }
+        d.flush(&mut want);
+        want
+    }
+
+    fn key(v: &[Peak]) -> Vec<(u32, u16, u32)> {
+        v.iter().map(|p| (p.t, p.f, p.mag.to_bits())).collect()
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(24))]
+
+        #[test]
+        fn peaks_match_reference_detector(fr in frames()) {
+            prop_assert_eq!(key(&run(&fr)), key(&reference_peaks(&fr)));
+        }
+
+        #[test]
+        fn sparse_ties_match_reference_detector(fr in sparse_frames()) {
+            prop_assert_eq!(key(&run(&fr)), key(&reference_peaks(&fr)));
+        }
     }
 
     #[test]

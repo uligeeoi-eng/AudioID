@@ -21,12 +21,11 @@ pub const STATUSES: [&str; 7] = [
     "duplicate",
 ];
 
-/// `warn_flags` bits (00 §7.2).
+/// `warn_flags` bits (00 §7.2). Bits 4 (CLIPPED) and 8 (LOW_ENERGY) are reserved: nothing sets
+/// them, but they stay in the contract.
 pub mod flags {
     pub const DUP_SUSPECT: i64 = 1;
     pub const PARTIAL_DECODE: i64 = 2;
-    pub const CLIPPED: i64 = 4;
-    pub const LOW_ENERGY: i64 = 8;
     pub const ACOUSTIC_DUP: i64 = 16;
 }
 

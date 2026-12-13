@@ -290,7 +290,7 @@ fun LibraryScreen(store: AppStore, vm: LibraryViewModel, onOpenCompile: () -> Un
             val status = TrackStatus.from(s.status)
             MenuSheet(s.name, buildList {
                 add(MenuAction(stringResource(R.string.action_details)) { vm.showDetail(s.id) })
-                if (status == TrackStatus.New || status == TrackStatus.Failed || status == TrackStatus.Outdated) add(MenuAction(stringResource(R.string.action_compile)) { vm.enterSelection(s.id); vm.compile() })
+                if (status.canCompile) add(MenuAction(stringResource(R.string.action_compile)) { vm.enterSelection(s.id); vm.compile() })
                 if (status == TrackStatus.Compiled) add(MenuAction(stringResource(R.string.action_recompile_one)) { vm.enterSelection(s.id); vm.compile(force = true) })
                 add(MenuAction(stringResource(R.string.action_add_to_library)) { vm.enterSelection(s.id); sheet = LibUi.AddToLibrary })
                 if (named != null) add(MenuAction(stringResource(R.string.action_remove_from_library)) { vm.enterSelection(s.id); sheet = LibUi.ConfirmRemoveFromLibrary })

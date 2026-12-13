@@ -253,6 +253,7 @@ impl SettingsStore {
     }
 
     /// Loads stored values; unknown keys and invalid values fall back to defaults (never an error).
+    #[cfg(test)]
     pub fn load(db: &Db, low_ram: bool) -> Result<Self> {
         Self::load_for(db, low_ram, 0)
     }
@@ -341,6 +342,7 @@ impl SettingsStore {
     }
 
     /// Overrides the detected CPU count (tests, or a count reported by the platform).
+    #[cfg(test)]
     pub fn with_cpus(mut self, cpus: u32) -> Self {
         self.cpus = cpus.max(1);
         self

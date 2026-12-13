@@ -24,6 +24,7 @@ pub mod dsp;
 pub mod engine;
 pub mod error;
 pub mod events;
+pub(crate) mod fasthash;
 pub mod fp;
 pub mod host;
 pub mod index;

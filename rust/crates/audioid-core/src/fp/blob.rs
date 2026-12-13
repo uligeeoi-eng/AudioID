@@ -122,7 +122,8 @@ pub fn write_blob(
     info.ok_or_else(|| ApiError::internal("blob writer produced no info"))
 }
 
-/// Serialises a blob in memory (used by packs and tests).
+/// Serialises a blob in memory (tests).
+#[cfg(test)]
 pub fn encode_blob(entries: &[u64], total_frames: u32) -> Vec<u8> {
     let mut v = Vec::with_capacity(HEADER_LEN + entries.len() * 8);
     // Writing into a Vec cannot fail.
@@ -187,6 +188,7 @@ pub fn validate_bytes(bytes: &[u8]) -> Result<BlobHeader> {
     Ok(h)
 }
 
+#[cfg(test)]
 pub fn validate_file(path: &Path) -> Result<BlobHeader> {
     let bytes = std::fs::read(path)?;
     validate_bytes(&bytes)

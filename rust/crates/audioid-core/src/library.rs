@@ -1,7 +1,7 @@
 //! Library: import, duplicate suspicion, source lifecycle, removal and acoustic-duplicate scan
 //! (02 §11, 00 §9.2). Every multi-row change is one transaction; files are deleted after commit.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Transaction};
@@ -14,6 +14,7 @@ use crate::db::tracks::flags;
 use crate::db::{bump_library_rev, for_chunks, library_rev, placeholders};
 use crate::error::{ApiError, ErrorCode, Result};
 use crate::events::now_ms;
+use crate::fasthash::{split_vote_key, vote_key, FastMap};
 use crate::fp::blob::{self, entry_frame, entry_hash};
 use crate::host::UriKind;
 use crate::index::mmap::MappedFile;
@@ -52,6 +53,70 @@ fn looks_like_mp3(item: &ImportItem) -> bool {
         m.eq_ignore_ascii_case("audio/mpeg") || m.eq_ignore_ascii_case("audio/mp3")
     });
     (ext_ok || mime_ok) && item.size > 0
+}
+
+/// Name + size lookups for one import batch: a single query up front replaces two table scans per
+/// file. It mirrors the stored rows with the batch's names and follows the batch's own changes, so an
+/// orphan is re-bound once and a file added earlier in the batch counts as a live twin.
+struct NameSizeIndex {
+    /// Tracks whose source is gone (`source_ok = 0`), smallest id first, per (name_norm, size).
+    orphans: HashMap<(String, i64), VecDeque<i64>>,
+    /// (name_norm, size) pairs that have a track with a live source.
+    live: HashSet<(String, i64)>,
+}
+
+impl NameSizeIndex {
+    fn load(tx: &Transaction, norms: &[&str]) -> Result<Self> {
+        let mut idx = NameSizeIndex {
+            orphans: HashMap::new(),
+            live: HashSet::new(),
+        };
+        let unique: Vec<&str> = norms
+            .iter()
+            .copied()
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        for chunk in unique.chunks(500) {
+            let mut st = tx.prepare(&format!(
+                "SELECT id, name_norm, size_bytes, source_ok FROM tracks WHERE name_norm IN ({}) ORDER BY id",
+                placeholders(chunk.len())
+            ))?;
+            let rows = st.query_map(params_from_iter(chunk.iter()), |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, bool>(3)?,
+                ))
+            })?;
+            for row in rows {
+                let (id, norm, size, source_ok) = row?;
+                if source_ok {
+                    idx.live.insert((norm, size));
+                } else {
+                    idx.orphans.entry((norm, size)).or_default().push_back(id);
+                }
+            }
+        }
+        Ok(idx)
+    }
+
+    /// The smallest id of a track without a source and this name and size; it becomes live.
+    fn rebind_orphan(&mut self, norm: &str, size: i64) -> Option<i64> {
+        let key = (norm.to_owned(), size);
+        let id = self.orphans.get_mut(&key)?.pop_front()?;
+        self.live.insert(key);
+        Some(id)
+    }
+
+    fn has_live(&self, norm: &str, size: i64) -> bool {
+        self.live.contains(&(norm.to_owned(), size))
+    }
+
+    fn add_live(&mut self, norm: &str, size: i64) {
+        self.live.insert((norm.to_owned(), size));
+    }
 }
 
 /// `library.import` (internal). Returns the response `data`.
@@ -110,13 +175,26 @@ pub fn import(ctx: &Arc<Ctx>, args: ImportArgs) -> Result<Value> {
             Ok(false)
         };
 
-        for (item, kind) in args.items.iter().zip(&kinds) {
+        let norms: Vec<String> = args.items.iter().map(|i| name_norm(&i.name)).collect();
+        let wanted: Vec<&str> = args
+            .items
+            .iter()
+            .zip(&norms)
+            .filter(|(item, _)| looks_like_mp3(item))
+            .map(|(_, n)| n.as_str())
+            .collect();
+        let mut names = NameSizeIndex::load(tx, &wanted)?;
+
+        for ((item, kind), norm) in args.items.iter().zip(&kinds).zip(&norms) {
             if !looks_like_mp3(item) {
                 o.rejected.push(json!({ "name": item.name, "code": ErrorCode::NotMp3.as_str() }));
                 continue;
             }
             // 1. same uri
-            let existing: Option<i64> = tx.query_row("SELECT id FROM tracks WHERE uri = ?1", [&item.uri], |r| r.get(0)).optional()?;
+            let existing: Option<i64> = tx
+                .prepare_cached("SELECT id FROM tracks WHERE uri = ?1")?
+                .query_row([&item.uri], |r| r.get(0))
+                .optional()?;
             if let Some(id) = existing {
                 o.duplicate_uri += 1;
                 if link(tx, id, &mut o)? {
@@ -124,42 +202,28 @@ pub fn import(ctx: &Arc<Ctx>, args: ImportArgs) -> Result<Value> {
                 }
                 continue;
             }
-            let norm = name_norm(&item.name);
             // 2. re-bind a track whose source is gone (also: imported from a pack)
-            let orphan: Option<i64> = tx
-                .query_row(
-                    "SELECT id FROM tracks WHERE source_ok = 0 AND name_norm = ?1 AND size_bytes = ?2 ORDER BY id LIMIT 1",
-                    params![norm, item.size],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            if let Some(id) = orphan {
-                tx.execute(
+            if let Some(id) = names.rebind_orphan(norm, item.size) {
+                tx.prepare_cached(
                     "UPDATE tracks SET uri = ?1, uri_kind = ?2, source_ok = 1, src_mtime_ms = ?3 WHERE id = ?4",
-                    params![item.uri, kind.as_str(), item.mtime, id],
-                )?;
+                )?
+                .execute(params![item.uri, kind.as_str(), item.mtime, id])?;
                 o.added.push(id);
                 link(tx, id, &mut o)?;
                 continue;
             }
             // 3. new row (suspected duplicate when a live track has the same name and size)
-            let suspect: bool = tx
-                .query_row(
-                    "SELECT 1 FROM tracks WHERE name_norm = ?1 AND size_bytes = ?2 AND source_ok = 1 LIMIT 1",
-                    params![norm, item.size],
-                    |_| Ok(()),
-                )
-                .optional()?
-                .is_some();
+            let suspect = names.has_live(norm, item.size);
             let warn = if suspect { flags::DUP_SUSPECT } else { 0 };
             if suspect {
                 o.suspected_dup += 1;
             }
-            tx.execute(
+            tx.prepare_cached(
                 "INSERT INTO tracks(uri, uri_kind, display_name, name_norm, name_sort, size_bytes, src_mtime_ms, status, warn_flags, added_at_ms) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'new', ?8, ?9)",
-                params![item.uri, kind.as_str(), item.name, norm, name_sort(&item.name), item.size, item.mtime, warn, now],
-            )?;
+            )?
+            .execute(params![item.uri, kind.as_str(), item.name, norm, name_sort(&item.name), item.size, item.mtime, warn, now])?;
+            names.add_live(norm, item.size);
             let id = tx.last_insert_rowid();
             o.added.push(id);
             o.fresh.push(id);
@@ -290,28 +354,31 @@ pub fn apply_source_scan(ctx: &Ctx, items: &[ScanItem]) -> Result<Value> {
     let (mut checked, mut missing, mut changed) = (0, 0, 0);
     let rev = ctx.db.tx(|tx| {
         for it in items {
-            let row: Option<(i64, Option<i64>, String)> = tx
-                .query_row("SELECT size_bytes, src_mtime_ms, status FROM tracks WHERE id = ?1", [it.id], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-                })
+            let row: Option<(i64, Option<i64>, String, bool)> = tx
+                .prepare_cached("SELECT size_bytes, src_mtime_ms, status, source_ok FROM tracks WHERE id = ?1")?
+                .query_row([it.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
                 .optional()?;
-            let Some((size, mtime, status)) = row else { continue };
+            let Some((size, mtime, status, source_ok)) = row else { continue };
             checked += 1;
             if !it.exists {
                 missing += 1;
-                tx.execute("UPDATE tracks SET source_ok = 0 WHERE id = ?1", [it.id])?;
+                if source_ok {
+                    tx.prepare_cached("UPDATE tracks SET source_ok = 0 WHERE id = ?1")?.execute([it.id])?;
+                }
                 continue;
             }
-            tx.execute("UPDATE tracks SET source_ok = 1 WHERE id = ?1", [it.id])?;
+            if !source_ok {
+                tx.prepare_cached("UPDATE tracks SET source_ok = 1 WHERE id = ?1")?.execute([it.id])?;
+            }
             let size_differs = it.size.is_some_and(|s| s != size);
             let mtime_differs = matches!((it.mtime, mtime), (Some(a), Some(b)) if a != b);
             if (size_differs || mtime_differs) && status == "compiled" {
                 changed += 1;
-                tx.execute(
+                tx.prepare_cached(
                     "UPDATE tracks SET status = 'outdated', outdated_reason = 'file_changed', size_bytes = COALESCE(?2, size_bytes), \
                      src_mtime_ms = COALESCE(?3, src_mtime_ms) WHERE id = ?1",
-                    params![it.id, it.size, it.mtime],
-                )?;
+                )?
+                .execute(params![it.id, it.size, it.mtime])?;
             }
         }
         library_rev(tx)
@@ -502,21 +569,21 @@ pub fn scan_duplicates(ctx: &Ctx, index: &dyn PostingSource) -> Result<Value> {
         if sample.len() < 50 {
             continue;
         }
-        let mut votes: HashMap<(u16, i64), u32> = HashMap::new();
+        let mut votes: FastMap<u64, u32> = FastMap::default();
         for e in &sample {
             postings.clear();
             index.lookup(entry_hash(*e), &mut postings);
             for &(slot, frame) in &postings {
                 if slot != own {
                     *votes
-                        .entry((slot, frame as i64 - entry_frame(*e) as i64))
+                        .entry(vote_key(slot, frame as i64 - entry_frame(*e) as i64))
                         .or_insert(0) += 1;
                 }
             }
         }
-        let mut best: HashMap<u16, u32> = HashMap::new();
-        for (&(slot, _), &v) in &votes {
-            let b = best.entry(slot).or_insert(0);
+        let mut best: FastMap<u16, u32> = FastMap::default();
+        for (&key, &v) in &votes {
+            let b = best.entry(split_vote_key(key).0).or_insert(0);
             *b = (*b).max(v);
         }
         for (slot, v) in best {
@@ -567,20 +634,6 @@ pub fn scan_duplicates(ctx: &Ctx, index: &dyn PostingSource) -> Result<Value> {
     })?;
     ctx.bus.library_changed(rev, "scan", &[]);
     Ok(json!({ "groups": n_groups, "members": n_members }))
-}
-
-/// Ids of tracks eligible for the index, ascending (00 §7.2).
-pub fn indexable_ids(conn: &Connection) -> Result<Vec<i64>> {
-    let mut st = conn.prepare(&format!(
-        "SELECT id FROM tracks WHERE {} ORDER BY id",
-        crate::db::tracks::indexable_sql()
-    ))?;
-    let rows = st.query_map([], |r| r.get::<_, i64>(0))?;
-    let mut out = Vec::new();
-    for r in rows {
-        out.push(r?);
-    }
-    Ok(out)
 }
 
 /// How many of `ids` exist (for `E_NOT_FOUND` checks in bulk commands).
@@ -779,6 +832,100 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn source_scan_does_not_rewrite_unchanged_rows() {
+        let e = TestEngine::new();
+        let r = import_json(
+            &e,
+            vec![
+                item("a.mp3", "content://a", 10),
+                item("b.mp3", "content://b", 20),
+            ],
+            None,
+        )
+        .unwrap();
+        let ids: Vec<i64> = r["added"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_i64().unwrap())
+            .collect();
+        // A temporary trigger on the writer connection logs every UPDATE of `tracks`.
+        e.engine
+            .ctx
+            .db
+            .write(|c| {
+                c.execute_batch(
+                    "CREATE TEMP TABLE upd_log(id INTEGER);
+                     CREATE TEMP TRIGGER log_upd AFTER UPDATE ON tracks
+                     BEGIN INSERT INTO upd_log VALUES (new.id); END;",
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let updates = |e: &TestEngine| -> i64 {
+            e.engine
+                .ctx
+                .db
+                .write(|c| Ok(c.query_row("SELECT COUNT(*) FROM upd_log", [], |r| r.get(0))?))
+                .unwrap()
+        };
+        let scan = |e: &TestEngine, a_exists: bool, b_exists: bool| {
+            e.call(
+                "library.apply_source_scan",
+                json!({"items": [
+                    {"id": ids[0], "exists": a_exists},
+                    {"id": ids[1], "exists": b_exists}
+                ]}),
+            )
+            .unwrap()
+        };
+        scan(&e, true, true);
+        assert_eq!(
+            updates(&e),
+            0,
+            "everything is as stored: nothing is written"
+        );
+        scan(&e, true, false);
+        assert_eq!(updates(&e), 1, "only the track that went missing changes");
+        scan(&e, true, false);
+        assert_eq!(updates(&e), 1, "still missing: no second write");
+        scan(&e, true, true);
+        assert_eq!(updates(&e), 2, "only the track that came back changes");
+    }
+
+    #[test]
+    fn scan_duplicates_groups_tracks_with_the_same_music() {
+        use crate::engine::test_support::TestFile;
+        let e = TestEngine::new();
+        // b is a longer cut of a's music (different bytes, so not an exact duplicate); c is another song.
+        let ids = e.import_files(&[
+            ("a.mp3", TestFile::Music(7)),
+            ("b.mp3", TestFile::MusicLong(7)),
+            ("c.mp3", TestFile::Music(8)),
+        ]);
+        e.call("queue.add", json!({"selection": {"ids": ids.clone()}}))
+            .unwrap();
+        e.call("queue.start", json!({})).unwrap();
+        e.wait_queue_idle();
+        let out = e.call("library.scan_duplicates", json!({})).unwrap();
+        assert_eq!(
+            (out["groups"].as_i64(), out["members"].as_i64()),
+            (Some(1), Some(2)),
+            "{out}"
+        );
+        let dup =
+            |id: i64| e.call("library.get", json!({"id": id})).unwrap()["track"]["dup"].clone();
+        assert_eq!(dup(ids[0])["kind"], "acoustic");
+        assert_eq!(dup(ids[1])["kind"], "acoustic");
+        assert_eq!(
+            dup(ids[1])["of_id"],
+            ids[0],
+            "the group is named after its smallest id"
+        );
+        assert_ne!(dup(ids[2])["kind"], "acoustic");
+    }
+
+    #[test]
     fn list_sources_pages_and_skips_pack_tracks() {
         let e = TestEngine::new();
         let items: Vec<Value> = (0..5)
@@ -847,6 +994,74 @@ pub(crate) mod tests {
         assert_eq!(t["track"]["source_ok"], true);
         assert_eq!(t["details"]["uri_kind"], "saf_doc");
         assert_eq!(e.call("library.stats", json!({})).unwrap()["total"], 1);
+    }
+
+    #[test]
+    fn equal_files_in_one_batch_flag_the_second() {
+        let e = TestEngine::new();
+        let r = import_json(
+            &e,
+            vec![
+                item("x.mp3", "content://1", 500),
+                item("X.MP3", "content://2", 500),
+                item("x.mp3", "content://3", 501),
+            ],
+            None,
+        )
+        .unwrap();
+        assert_eq!(r["suspected_dup"], 1, "{r}");
+        let ids: Vec<i64> = r["added"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_i64().unwrap())
+            .collect();
+        assert_eq!(ids.len(), 3);
+        let kind = |id: i64| {
+            e.call("library.get", json!({"id": id})).unwrap()["track"]["dup"]["kind"].clone()
+        };
+        assert_ne!(
+            kind(ids[0]),
+            "suspect",
+            "the first of a pair is not flagged"
+        );
+        assert_eq!(kind(ids[1]), "suspect");
+        assert_ne!(kind(ids[2]), "suspect", "another size is another file");
+    }
+
+    #[test]
+    fn one_orphan_is_rebound_only_once() {
+        let e = TestEngine::new();
+        let first_orphan = e.insert_pack_track("Song.mp3");
+        let second_orphan = e.insert_pack_track("song.mp3");
+        let r = import_json(
+            &e,
+            vec![
+                item("song.mp3", "content://1", 777),
+                item("SONG.mp3", "content://2", 777),
+                item("Song.mp3", "content://3", 777),
+                item("song.mp3", "content://4", 777),
+            ],
+            None,
+        )
+        .unwrap();
+        let ids: Vec<i64> = r["added"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_i64().unwrap())
+            .collect();
+        assert_eq!(
+            &ids[..2],
+            &[first_orphan, second_orphan],
+            "smallest id first: {r}"
+        );
+        assert!(
+            ids[2] > second_orphan && ids[3] > ids[2],
+            "the rest are new rows: {r}"
+        );
+        assert_eq!(r["suspected_dup"], 2, "both new rows see a live twin: {r}");
+        assert_eq!(e.call("library.stats", json!({})).unwrap()["total"], 4);
     }
 
     #[test]

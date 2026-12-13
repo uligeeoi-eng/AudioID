@@ -80,7 +80,7 @@ class LibraryViewModel(private val store: AppStore) : ViewModel() {
     private val _ui = MutableStateFlow(LibraryUiState())
     val ui: StateFlow<LibraryUiState> = _ui.asStateFlow()
 
-    val cache = PageCache<TrackRow>(viewModelScope, { it.id }) { offset, limit -> loadPage(offset, limit) }
+    val cache = PageCache<TrackRow>(viewModelScope, { it.id }, startActive = false) { offset, limit -> loadPage(offset, limit) }
 
     private var queryJob: Job? = null
 
@@ -275,13 +275,6 @@ class LibraryViewModel(private val store: AppStore) : ViewModel() {
         }
     }
 
-    fun exportAllCompiled() {
-        launchBusy("pack_export") {
-            val r = store.call("pack.export", jsonOf("suggested_name" to "audioid-library"))
-            if (r is CoreResult.Ok) _ui.update { it.copy(packExport = PackExportResult.fromJson(r.data)) }
-        }
-    }
-
     /** Without [collectionId] a NEW library is created (00 §7.5). */
     fun importPack(collectionId: Long? = null) {
         launchBusy("pack_import") {
@@ -341,6 +334,4 @@ class LibraryViewModel(private val store: AppStore) : ViewModel() {
 
     /** "Додати наявні пісні" in an empty named library. */
     fun startAddExisting(collectionId: Long) = changeView { it.copy(view = LibView.All, query = "", filter = LibFilter.All, addTargetId = collectionId) }
-
-    fun canCompile(row: TrackRow) = row.status == TrackStatus.New || row.status == TrackStatus.Failed || row.status == TrackStatus.Outdated
 }

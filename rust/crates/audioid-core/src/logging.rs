@@ -6,12 +6,10 @@
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
 use crossbeam_channel::{bounded, Sender};
 use log::{LevelFilter, Log, Metadata, Record};
-
-use crate::host::Host;
 
 const MAX_FILE: u64 = 1024 * 1024;
 const KEEP: usize = 3;
@@ -94,7 +92,7 @@ fn writer(dir: PathBuf, rx: crossbeam_channel::Receiver<String>) {
 }
 
 /// Idempotent: the first call wins (tests create many engines in one process).
-pub fn init(dir: &Path, level: &str, debug: bool, _host: Arc<dyn Host>) {
+pub fn init(dir: &Path, level: &str, debug: bool) {
     INIT.get_or_init(|| {
         let mut lvl = match level {
             "error" => LevelFilter::Error,
