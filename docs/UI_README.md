@@ -7,4 +7,4 @@ HTML у цьому пакеті немає: HTML-файл був лише мак
 - `docs/contract-fixtures/` — спільні JSON-фікстури протоколу (команди, події, типи) зі специфікації 00; їх мають проходити Rust і `CoreApiImpl`.
 - `android/app/src/main` — `api/` (контракт), `ui/` (UI), `res/`.
 - `android/app/src/debug` — `FakeCoreApi`, сценарії, `DebugActivity`, `FakeFromIntent`.
-- `android/app/src/test` — 56 JVM-тестів.
+- `android/app/src/test` — JVM-тести.

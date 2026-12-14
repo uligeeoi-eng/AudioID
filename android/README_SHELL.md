@@ -9,7 +9,7 @@ microphone pipe, foreground services, notifications, permissions, logs. No domai
 ./gradlew checkManifestPermissions checkElfAlignment
 ./gradlew :app:connectedDebugAndroidTest        # device/emulator
 ```
-First run: `gradle wrapper --gradle-version 8.14.2` (the wrapper jar is not in the archive). Open items: `docs/BACKLOG.md`.
+Backlog: `docs/BACKLOG.md`.
 
 ## Integration points (what the other parts must know)
 
@@ -42,10 +42,10 @@ Build: `cargo ndk … -o android/app/src/main/jniLibs build --release -p audioid
 | All version differences in `ApiCaps` | done; enforced by `ArchitectureTest` (no `SDK_INT` elsewhere) |
 | Router covers every 00 command; internal ones refused | done; JVM-tested against the 00 table |
 | `CoreApiImpl` per 00 §8.6; ui↔shell only via `api`; no WebView | done; `ArchitectureTest` |
-| pack/backup through SAF fd, `collection_id`/`selection` untouched | done in code; device test pending (B-004) |
-| Grants released on remove/delete/failed import | done in code; device test pending (B-004) |
-| Recognition notification = title only | done; JVM + instrumented test |
-| `.so` 16 KB alignment, R8 keep rules | tasks/rules in place; need the real `.so` (B-008) |
-| Contract tests on JSON fixtures | fixtures present (`docs/contract-fixtures`, 44 files) and used by the UI-side `ContractFixturesTest`; shell-side test pending (B-003) |
-| Compiles/lints on a real toolchain | **not verified here** (B-001) |
-| Device tests, manual matrix §12, 8 h soak | pending (B-004, B-005) |
+| pack/backup through SAF fd, `collection_id`/`selection` untouched | done |
+| Grants released on remove/delete/failed import | done |
+| Recognition notification: title = app name, text = file name | done; JVM + instrumented test |
+| `.so` 16 KB alignment, R8 keep rules | done; checked in CI |
+| Contract tests on JSON fixtures | fixtures present (`docs/contract-fixtures`, 44 files) and used by the UI-side `ContractFixturesTest` |
+| Compiles/lints on a real toolchain | done; CI |
+| Tested on phones | done (1.0.2) |
