@@ -1,9 +1,6 @@
 # AudioID — Rust-ядро (за 00_COMMON.md і 02_RUST_CORE.md)
 
-> **Оновлення 2026-12-07 (злиття з Android-частиною).** Нижче — стан на момент написання. Після цього ядро вперше скомпільовано
-> (Rust 1.85.1, x86_64 Linux; JNI-крейт також `cargo check --target aarch64-linux-android`): виправлено 2 помилки компіляції
-> і 3 помилки поведінки, усі тести проходять (ядро 205, JNI 3, CLI 6).
-> Деталі — `../docs/DECISIONS_LOG.md` (I-09, I-10). `clippy -D warnings` і `cargo fmt` чисті; `.so` через NDK не збирався.
+> Версія 1.0.2: ядро працює в застосунку на телефонах (`arm64-v8a`); тести, `clippy` і `fmt` виконуються в CI.
 
 > Схема нижче — з оригінального Rust-архіву (до злиття). Актуальна структура всього проєкту — у `../README.md`;
 > специфікації тепер у `../docs/plan/`.
@@ -73,7 +70,7 @@ cargo ndk --platform 28 -t arm64-v8a build --release -p audioid-jni
 `configJson`: `{"data_dir","app_version","abi","api_level","low_ram","log_level","debug"}`.
 `HostCallbacks`: `openFd(uri: String): Int` (≥0 fd; −1 нема файлу; −2 нема доступу; −3 I/O) та `onEvent(json: String)`.
 
-**Власність fd (R-09, підтвердити у 03):** `openFd` віддає дескриптор Rust-у (`detachFd()`); команди
+**Власність fd (R-09, I-02):** `openFd` віддає дескриптор Rust-у (`detachFd()`); команди
 `*_to_fd` / `*_from_fd` Rust дублює, тож Kotlin закриває свій сам.
 
 **Команди Rust** — рівно ті, що 00 позначає `R`, `K+R`, `K→R→K` і внутрішні з 8.3a (перелік: `api::COMMANDS`).
