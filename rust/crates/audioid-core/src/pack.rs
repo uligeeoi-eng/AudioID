@@ -773,6 +773,13 @@ mod tests {
         let b = TestEngine::new();
         let e = import_from(&b, &bad, None).unwrap_err();
         assert_eq!(e.code, ErrorCode::PackIncompatible);
+        // fixture pack.import / incompatible (scenario `pack_error`): the shell passes this error on unchanged
+        let (code, retryable) =
+            crate::api::fixtures_tests::fixture_error("pack.import", "incompatible");
+        assert_eq!(
+            (e.code.as_str(), e.code.retryable()),
+            (code.as_str(), retryable)
+        );
         assert_eq!(b.call("library.stats", json!({})).unwrap()["total"], 0);
         assert_eq!(
             b.call("collection.list", json!({})).unwrap()["collections"]

@@ -7,12 +7,44 @@
 
 use std::path::PathBuf;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::engine::test_support::{TestEngine, TestFile};
+use crate::error::ErrorCode;
 
 fn fixtures_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../docs/contract-fixtures")
+}
+
+/// `(code, retryable)` of the `err` block of the fixture case `case` of command `cmd`, so that a test
+/// that reproduces the scenario of that case can compare the engine's error with the shared contract.
+pub(crate) fn fixture_error(cmd: &str, case: &str) -> (String, bool) {
+    let text = std::fs::read_to_string(fixtures_dir().join(format!("{cmd}.json")))
+        .unwrap_or_else(|e| panic!("{cmd}: {e}"));
+    let fixture: Value = serde_json::from_str(&text).unwrap();
+    let c = fixture["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == case)
+        .unwrap_or_else(|| panic!("{cmd}: no case {case}"));
+    (
+        c["err"]["code"].as_str().unwrap().to_owned(),
+        c["err"]["retryable"].as_bool().unwrap(),
+    )
+}
+
+/// A small but non-empty library: two compiled tracks and one collection, so rows are compared too.
+fn seeded_engine() -> TestEngine {
+    let e = TestEngine::new();
+    let ids = e.import_files(&[("a.mp3", TestFile::Music(1)), ("b.mp3", TestFile::Music(2))]);
+    e.call("queue.add", json!({"selection": {"ids": ids}}))
+        .unwrap();
+    e.call("queue.start", json!({})).unwrap();
+    e.wait_queue_idle();
+    e.call("collection.create", json!({"name": "seed"}))
+        .unwrap();
+    e
 }
 
 fn kind(v: &Value) -> &'static str {
@@ -104,15 +136,7 @@ fn engine_replies_have_the_shape_of_the_shared_fixtures() {
     let dir = fixtures_dir();
     assert!(dir.is_dir(), "fixtures not found at {}", dir.display());
 
-    // a small but non-empty library: two compiled tracks and one collection, so rows are compared too
-    let e = TestEngine::new();
-    let ids = e.import_files(&[("a.mp3", TestFile::Music(1)), ("b.mp3", TestFile::Music(2))]);
-    e.call("queue.add", serde_json::json!({"selection": {"ids": ids}}))
-        .unwrap();
-    e.call("queue.start", serde_json::json!({})).unwrap();
-    e.wait_queue_idle();
-    e.call("collection.create", serde_json::json!({"name": "seed"}))
-        .unwrap();
+    let e = seeded_engine();
 
     let mut problems: Vec<String> = Vec::new();
     let mut notes: Vec<String> = Vec::new();
@@ -164,5 +188,93 @@ fn engine_replies_have_the_shape_of_the_shared_fixtures() {
         problems.is_empty(),
         "reply shape differs from the shared fixtures:\n{}",
         problems.join("\n")
+    );
+}
+
+/// Every error case of every fixture file (also the ones the shell owns) uses a code of the error
+/// table of 00 §8.5 with the same `retryable` flag as the engine.
+#[test]
+fn error_cases_of_the_fixtures_follow_the_error_table() {
+    let mut checked = 0;
+    for entry in std::fs::read_dir(fixtures_dir()).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        let fixture: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let Some(cases) = fixture["cases"].as_array() else {
+            continue; // events.json, types.json
+        };
+        for case in cases.iter().filter(|c| c.get("err").is_some()) {
+            let name = format!("{} [{}]", fixture["cmd"], case["name"]);
+            let err = &case["err"];
+            let code = err["code"].as_str().unwrap();
+            let known =
+                ErrorCode::parse(code).unwrap_or_else(|| panic!("{name}: unknown code {code}"));
+            assert_eq!(
+                err["retryable"].as_bool(),
+                Some(known.retryable()),
+                "{name}: retryable"
+            );
+            assert!(
+                err["details"].is_object(),
+                "{name}: details must be an object"
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked >= 10, "too few error cases found ({checked})");
+}
+
+/// Error cases that need no prepared scenario are replayed against the seeded engine: code and
+/// `retryable` of the engine's error must equal the fixture's.
+#[test]
+fn engine_errors_match_the_error_cases_of_the_shared_fixtures() {
+    let e = seeded_engine();
+    let mut replayed = Vec::new();
+    let mut notes = Vec::new();
+    for (cmd, _) in CHECKED {
+        let text = std::fs::read_to_string(fixtures_dir().join(format!("{cmd}.json"))).unwrap();
+        let fixture: Value = serde_json::from_str(&text).unwrap();
+        for case in fixture["cases"].as_array().unwrap() {
+            if case.get("err").is_none() || case.get("scenario").is_some() {
+                continue;
+            }
+            let name = format!("{cmd} [{}]", case["name"].as_str().unwrap_or("?"));
+            let want = case["err"]["code"].as_str().unwrap();
+            let retryable = case["err"]["retryable"].as_bool().unwrap();
+            // "name already taken": the name of the request has to exist before it is replayed
+            if matches!(*cmd, "collection.create" | "collection.rename") && want == "E_NAME_EXISTS"
+            {
+                let _ = e.call("collection.create", json!({"name": case["args"]["name"]}));
+            }
+            match e.call(cmd, case["args"].clone()) {
+                Err(got) => {
+                    assert_eq!(got.code.as_str(), want, "{name}: error code");
+                    assert_eq!(got.code.retryable(), retryable, "{name}: retryable");
+                    replayed.push(name);
+                }
+                Ok(_) => notes.push(format!("{name}: needs state the seed library lacks")),
+            }
+        }
+    }
+    println!("replayed {replayed:?}; not reproducible: {notes:#?}");
+    assert!(
+        replayed.len() >= 4,
+        "too few error cases replayed: {replayed:?}"
+    );
+}
+
+/// Scenario `{"tracks": 0}` of `listen.start` / `index_empty`: nothing to listen against.
+#[test]
+fn listen_start_on_an_empty_library_matches_the_fixture_scenario() {
+    let (code, retryable) = fixture_error("listen.start", "index_empty");
+    let err = TestEngine::new()
+        .call("listen.start", json!({}))
+        .unwrap_err();
+    assert_eq!(
+        (err.code.as_str(), err.code.retryable()),
+        (code.as_str(), retryable)
     );
 }

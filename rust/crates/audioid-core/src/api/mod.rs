@@ -220,7 +220,7 @@ pub fn handle(engine: &Engine, request_json: &str) -> String {
 }
 
 #[cfg(test)]
-mod fixtures_tests;
+pub(crate) mod fixtures_tests;
 
 #[cfg(test)]
 mod tests {
