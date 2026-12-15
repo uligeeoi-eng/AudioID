@@ -3,16 +3,20 @@
 
 Usage: tools/verify_apk.py APK --signing {unsigned,signed} [--report FILE]
                            [--version-code N] [--version-name X.Y.Z] [--cert-sha256 HEX]
+                           [--size-budget FILE]
 --version-name: the APK must carry exactly this versionName (the version chosen for the build).
 --version-code: the APK must carry exactly this versionCode (CI passes the run number, so every build is
                 newer than the previous one and installs over it).
 --cert-sha256:  the APK must be signed by this certificate (SHA-256, hex). A different key cannot update
                 the installed app, so a mismatch fails the build instead of shipping an APK that cannot update.
+--size-budget:  JSON with the largest allowed `apk_bytes` and `libaudioid_jni.so` (BL-02), by default
+                `size-budget.json` next to this script. Raise the numbers in a commit of their own, with the reason.
 Needs ANDROID_HOME, NDK_VERSION and BUILD_TOOLS_VERSION. Exit code 1 if any check fails.
 """
 
 import argparse
 import hashlib
+import json
 import os
 import re
 import subprocess
@@ -35,6 +39,26 @@ NATIVE_METHODS = {
     "nShutdown": "()V",
 }
 HOST_METHODS = {"openFd": "(Ljava/lang/String;)I", "onEvent": "(Ljava/lang/String;)V"}
+
+
+def load_size_budget(path):
+    """`size-budget.json` -> {name: limit in bytes}."""
+    return {k: int(v) for k, v in json.loads(Path(path).read_text(encoding="utf-8")).items()}
+
+
+def check_sizes(budget, apk_bytes, jni_bytes):
+    """Size checks for the APK and the Rust library: [(label, ok, detail)]. `jni_bytes` None = library missing."""
+    limits = {"APK": ("apk_bytes", apk_bytes), "libaudioid_jni.so": ("libaudioid_jni.so", jni_bytes)}
+    results = []
+    for label, (key, size) in limits.items():
+        limit = budget[key]
+        if size is None:
+            results.append((f"{label} size within budget", False, f"{label} not found, budget {limit} B"))
+            continue
+        left = limit - size
+        detail = f"{size} B of {limit} B, {left} B left" if left >= 0 else f"{size} B is over the budget of {limit} B by {-left} B"
+        results.append((f"{label} size within budget", left >= 0, detail))
+    return results
 
 
 def run(*cmd):
@@ -68,6 +92,7 @@ def main():
     ap.add_argument("--version-code", type=int)
     ap.add_argument("--version-name")
     ap.add_argument("--cert-sha256")
+    ap.add_argument("--size-budget", type=Path, default=Path(__file__).resolve().parent / "size-budget.json")
     args = ap.parse_args()
 
     sdk = Path(os.environ["ANDROID_HOME"])
@@ -114,6 +139,10 @@ def main():
         check(f"Native files only under lib/{ABI}/", names and all(n.startswith(f"lib/{ABI}/") for n in names),
               ", ".join(names))
         check(f"{JNI_LIB} present", JNI_LIB in names)
+        jni_info = next((i for i in libs if i.filename == JNI_LIB), None)
+        for label, ok, detail in check_sizes(load_size_budget(args.size_budget), len(data),
+                                             jni_info.file_size if jni_info else None):
+            check(label, ok, detail)
         check("Native libraries stored uncompressed",
               all(i.compress_type == zipfile.ZIP_STORED for i in libs))
 
