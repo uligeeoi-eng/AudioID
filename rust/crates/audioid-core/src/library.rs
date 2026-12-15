@@ -398,12 +398,35 @@ pub struct Removed {
     pub blob_ids: Vec<i64>,
 }
 
+/// The folder grant inside the URI of a track picked through a folder:
+/// `content://<authority>/tree/<id>/document/<doc>` → `content://<authority>/tree/<id>`.
+fn tree_grant_of(uri: &str) -> Option<&str> {
+    let tree_at = uri.find("/tree/")? + "/tree/".len();
+    let doc_at = tree_at + uri[tree_at..].find("/document/")?;
+    Some(&uri[..doc_at])
+}
+
+/// Whether any track still lives under the folder grant `tree`. `uri` has a UNIQUE index, so the
+/// prefix test is a range scan: `'0'` is the character right after `'/'`, which makes
+/// `<tree>/document0` the first string above everything that starts with `<tree>/document/`.
+fn tree_has_tracks(tx: &Transaction, tree: &str) -> Result<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM tracks WHERE uri >= ?1 AND uri < ?2)",
+        [format!("{tree}/document/"), format!("{tree}/document0")],
+        |r| r.get(0),
+    )?)
+}
+
 /// Deletes tracks inside the caller's transaction. `library_rev` grows only if a removed track had
 /// a fingerprint. Memberships cascade; history keeps its name snapshot.
+///
+/// `released_uris` lists the grants the shell may now give back: the document URI of each removed
+/// single-file track, and the folder grant of a folder whose last track is gone (B-009).
 pub fn remove_in_tx(tx: &Transaction, ids: &[i64]) -> Result<Removed> {
     let mut out = Removed::default();
     let mut had_fp = false;
     let mut released: HashSet<String> = HashSet::new();
+    let mut trees: Vec<String> = Vec::new();
     for chunk in ids.chunks(500) {
         let mut st = tx.prepare(&format!(
             "SELECT id, uri, uri_kind, fp_bytes IS NOT NULL FROM tracks WHERE id IN ({})",
@@ -427,6 +450,13 @@ pub fn remove_in_tx(tx: &Transaction, ids: &[i64]) -> Result<Removed> {
                         out.released_uris.push(uri);
                     }
                 }
+                "saf_tree" => {
+                    if let Some(tree) = tree_grant_of(&uri) {
+                        if released.insert(tree.to_owned()) {
+                            trees.push(tree.to_owned());
+                        }
+                    }
+                }
                 "staged" => out.staged_paths.push(uri),
                 _ => {}
             }
@@ -439,6 +469,12 @@ pub fn remove_in_tx(tx: &Transaction, ids: &[i64]) -> Result<Removed> {
             ),
             params_from_iter(chunk.iter()),
         )?;
+    }
+    // Only after every chunk is deleted: a later chunk may hold the last track of a folder.
+    for tree in trees {
+        if !tree_has_tracks(tx, &tree)? {
+            out.released_uris.push(tree);
+        }
     }
     if had_fp {
         bump_library_rev(tx)?;
@@ -978,6 +1014,150 @@ pub(crate) mod tests {
         assert_eq!(out["released_uris"], json!(["content://a"]));
         assert_eq!(out["staged_paths"], json!(["/data/staging/1.mp3"]));
         assert_eq!(e.call("library.stats", json!({})).unwrap()["total"], 0);
+    }
+
+    /// A track picked through a folder grant: its URI embeds the grant (`<tree>/document/<doc>`).
+    fn tree_item(name: &str, tree: &str, doc: &str, size: i64) -> Value {
+        json!({
+            "uri": format!("{tree}/document/{doc}"), "kind": "saf_tree",
+            "name": name, "size": size, "mtime": 111, "mime": "audio/mpeg",
+        })
+    }
+
+    fn added_ids(r: &Value) -> Vec<i64> {
+        r["added"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_i64().unwrap())
+            .collect()
+    }
+
+    const TREE_A: &str = "content://com.android.externalstorage.documents/tree/primary%3AMusic";
+
+    #[test]
+    fn removing_the_last_track_of_a_folder_releases_the_folder_grant() {
+        let e = TestEngine::new();
+        let r = import_json(
+            &e,
+            vec![
+                tree_item("a.mp3", TREE_A, "primary%3AMusic%2Fa.mp3", 100),
+                tree_item("b.mp3", TREE_A, "primary%3AMusic%2Fb.mp3", 200),
+            ],
+            None,
+        )
+        .unwrap();
+        let out = e
+            .call(
+                "library.remove",
+                json!({"selection": {"ids": added_ids(&r)}}),
+            )
+            .unwrap();
+        assert_eq!(out["removed"], 2);
+        assert_eq!(
+            out["released_uris"],
+            json!([TREE_A]),
+            "the folder grant once, no per-file URIs: {out}"
+        );
+    }
+
+    #[test]
+    fn folder_grant_stays_while_another_track_of_the_folder_remains() {
+        let e = TestEngine::new();
+        let r = import_json(
+            &e,
+            vec![
+                tree_item("a.mp3", TREE_A, "primary%3AMusic%2Fa.mp3", 100),
+                tree_item("b.mp3", TREE_A, "primary%3AMusic%2Fb.mp3", 200),
+            ],
+            None,
+        )
+        .unwrap();
+        let ids = added_ids(&r);
+        let first = e
+            .call("library.remove", json!({"selection": {"ids": [ids[0]]}}))
+            .unwrap();
+        assert_eq!(first["released_uris"], json!([]), "{first}");
+        let second = e
+            .call("library.remove", json!({"selection": {"ids": [ids[1]]}}))
+            .unwrap();
+        assert_eq!(second["released_uris"], json!([TREE_A]), "{second}");
+    }
+
+    #[test]
+    fn folders_with_a_common_name_prefix_do_not_hold_each_other() {
+        let e = TestEngine::new();
+        let other = format!("{TREE_A}2");
+        let r = import_json(
+            &e,
+            vec![
+                tree_item("a.mp3", TREE_A, "primary%3AMusic%2Fa.mp3", 100),
+                tree_item("b.mp3", &other, "primary%3AMusic2%2Fb.mp3", 200),
+            ],
+            None,
+        )
+        .unwrap();
+        let ids = added_ids(&r);
+        let out = e
+            .call("library.remove", json!({"selection": {"ids": [ids[0]]}}))
+            .unwrap();
+        assert_eq!(out["released_uris"], json!([TREE_A]), "{out}");
+    }
+
+    #[test]
+    fn folder_grants_are_reported_once_each_next_to_file_grants() {
+        let e = TestEngine::new();
+        let tree_b = "content://com.android.providers.downloads.documents/tree/raw_%25_x";
+        let r = import_json(
+            &e,
+            vec![
+                item("file.mp3", "content://doc/1", 50),
+                tree_item("a.mp3", TREE_A, "primary%3AMusic%2Fa.mp3", 100),
+                tree_item("c.mp3", TREE_A, "primary%3AMusic%2Fc.mp3", 150),
+                tree_item("b.mp3", tree_b, "raw_%25_x%2Fb.mp3", 200),
+            ],
+            None,
+        )
+        .unwrap();
+        let out = e
+            .call(
+                "library.remove",
+                json!({"selection": {"ids": added_ids(&r)}}),
+            )
+            .unwrap();
+        let mut got: Vec<String> = out["released_uris"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_owned())
+            .collect();
+        got.sort();
+        let mut want = vec![
+            "content://doc/1".to_owned(),
+            TREE_A.to_owned(),
+            tree_b.to_owned(),
+        ];
+        want.sort();
+        assert_eq!(got, want, "{out}");
+    }
+
+    #[test]
+    fn deleting_a_collection_with_its_tracks_releases_the_folder_grant() {
+        let e = TestEngine::new();
+        let c = e.call("collection.create", json!({"name": "Рок"})).unwrap()["collection"]["id"]
+            .as_i64()
+            .unwrap();
+        import_json(
+            &e,
+            vec![tree_item("a.mp3", TREE_A, "primary%3AMusic%2Fa.mp3", 100)],
+            Some(c),
+        )
+        .unwrap();
+        let out = e
+            .call("collection.delete", json!({"id": c, "mode": "with_tracks"}))
+            .unwrap();
+        assert_eq!(out["deleted_tracks"], 1);
+        assert_eq!(out["released_uris"], json!([TREE_A]), "{out}");
     }
 
     #[test]
