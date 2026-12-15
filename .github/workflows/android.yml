@@ -211,7 +211,7 @@ jobs:
         id: unit_tests
         if: ${{ env.RUN_CHECKS == 'true' }}
         working-directory: android
-        run: ../tools/run-logged.sh unit-tests ./gradlew :app:testDebugUnitTest -PskipRust --console=plain --continue
+        run: ../tools/run-logged.sh unit-tests ./gradlew :app:testDebugUnitTest :app:testReleaseUnitTest -PskipRust --console=plain --continue
 
       - name: Compile instrumented tests (not executed, no ARM64 device)
         id: android_test_compile

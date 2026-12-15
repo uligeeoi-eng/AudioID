@@ -88,7 +88,7 @@ audioid/
 ```bash
 cd rust && cargo test --workspace
 cd ../android
-./gradlew :app:testDebugUnitTest -PskipRust
+./gradlew :app:testDebugUnitTest :app:testReleaseUnitTest -PskipRust   # release: тести без FakeCoreApi
 ./gradlew :app:assembleRelease        # buildRust викликається автоматично
 ```
 
