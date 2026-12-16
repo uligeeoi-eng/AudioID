@@ -251,6 +251,7 @@ impl ListenEngine {
             mode: FpMode::Query,
             // Quiet music is the point of a robust session, so nothing is skipped as silence.
             energy_gate: s.energy_gate && !s.robust,
+            robust: s.robust,
         })?;
         let matcher = Matcher::new(index.clone(), s.tuning().0, s.window_frames());
         Ok(Self {
@@ -1018,6 +1019,21 @@ mod tests {
         };
         assert_eq!(recognised(false), None);
         assert_eq!(recognised(true), Some(2));
+    }
+
+    #[test]
+    fn robust_listening_fingerprints_the_microphone_more_densely() {
+        let peaks = |robust: bool| {
+            let s = ListenSettings {
+                robust,
+                ..ListenSettings::default()
+            };
+            let (mut h, _) = harness(None, s);
+            h.feed(&mic_signal(555, 6.0)); // not in the library: nothing resets the pipeline
+            h.engine.fp.stats().peaks
+        };
+        let (normal, robust) = (peaks(false), peaks(true));
+        assert!(robust > normal, "{normal} peaks normally, {robust} robust");
     }
 
     #[test]

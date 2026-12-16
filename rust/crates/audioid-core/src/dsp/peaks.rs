@@ -5,15 +5,18 @@
 //! the lexicographically smaller `(t', f')` wins, so a plateau yields exactly one peak.
 //! Implementation: separable max filter (frequency per frame once, then time per candidate row),
 //! O(bins × window) instead of O(window²). Stream delay: `PEAK_NB_T` frames.
+//! The neighbourhood and the floor are per detector: robust microphone queries use smaller ones.
 
 use crate::dsp::Peak;
 use crate::params::{BIN_HI, BIN_LO, N_BINS, PEAK_FLOOR_DB, PEAK_NB_F, PEAK_NB_T};
 
-/// Ring of `2*NB_T + 1` frames.
-const RING: usize = 2 * PEAK_NB_T + 1;
-
 pub struct PeakDetector {
-    /// `RING` whitened rows.
+    nb_f: usize,
+    nb_t: usize,
+    floor_db: f32,
+    /// Frames kept in the ring: `2*nb_t + 1`.
+    rows: usize,
+    /// `rows` whitened rows.
     ring: Vec<f32>,
     /// For each ring row, the max over `|f'-f| <= NB_F` (valid for `BIN_LO..=BIN_HI`).
     fmax: Vec<f32>,
@@ -30,10 +33,20 @@ impl Default for PeakDetector {
 
 impl PeakDetector {
     pub fn new() -> Self {
+        Self::with_params(PEAK_NB_F, PEAK_NB_T, PEAK_FLOOR_DB)
+    }
+
+    /// A detector with its own neighbourhood (`nb_f` bins, `nb_t` frames each way) and floor.
+    pub fn with_params(nb_f: usize, nb_t: usize, floor_db: f32) -> Self {
+        let rows = 2 * nb_t + 1;
         Self {
-            ring: vec![f32::NEG_INFINITY; RING * N_BINS],
-            fmax: vec![f32::NEG_INFINITY; RING * N_BINS],
-            silent: vec![true; RING],
+            nb_f,
+            nb_t,
+            floor_db,
+            rows,
+            ring: vec![f32::NEG_INFINITY; rows * N_BINS],
+            fmax: vec![f32::NEG_INFINITY; rows * N_BINS],
+            silent: vec![true; rows],
             next_t: 0,
         }
     }
@@ -43,13 +56,13 @@ impl PeakDetector {
     }
 
     /// Adds the next whitened frame (`N_BINS` values) and appends peaks of the frame that
-    /// is now `PEAK_NB_T` frames old.
+    /// is now `nb_t` frames old.
     pub fn push_frame(&mut self, w: &[f32], out: &mut Vec<Peak>) {
         if w.len() < N_BINS {
             return;
         }
         let k = self.next_t;
-        let slot = (k % RING as u64) as usize;
+        let slot = (k % self.rows as u64) as usize;
         let base = slot * N_BINS;
 
         self.ring[base..base + N_BINS].copy_from_slice(&w[..N_BINS]);
@@ -60,8 +73,8 @@ impl PeakDetector {
             self.fmax[base + f] = if silent {
                 f32::NEG_INFINITY
             } else {
-                let lo = f.saturating_sub(PEAK_NB_F);
-                let hi = (f + PEAK_NB_F).min(N_BINS - 1);
+                let lo = f.saturating_sub(self.nb_f);
+                let hi = (f + self.nb_f).min(N_BINS - 1);
                 let mut m = f32::NEG_INFINITY;
                 for &v in &self.ring[base + lo..=base + hi] {
                     if v > m {
@@ -73,26 +86,26 @@ impl PeakDetector {
         }
 
         self.next_t += 1;
-        if k >= PEAK_NB_T as u64 {
-            self.eval_center(k - PEAK_NB_T as u64, out);
+        if k >= self.nb_t as u64 {
+            self.eval_center(k - self.nb_t as u64, out);
         }
     }
 
-    /// End of stream: evaluates the last `PEAK_NB_T` centres (missing future frames count as `-inf`).
+    /// End of stream: evaluates the last `nb_t` centres (missing future frames count as `-inf`).
     pub fn flush(&mut self, out: &mut Vec<Peak>) {
-        let first = self.next_t.saturating_sub(PEAK_NB_T as u64);
+        let first = self.next_t.saturating_sub(self.nb_t as u64);
         for c in first..self.next_t {
             self.eval_center(c, out);
         }
     }
 
     fn eval_center(&self, c: u64, out: &mut Vec<Peak>) {
-        let slot_c = (c % RING as u64) as usize;
+        let slot_c = (c % self.rows as u64) as usize;
         if self.silent[slot_c] {
             return;
         }
-        let t_lo = c.saturating_sub(PEAK_NB_T as u64);
-        let t_hi = (c + PEAK_NB_T as u64).min(self.next_t.saturating_sub(1));
+        let t_lo = c.saturating_sub(self.nb_t as u64);
+        let t_hi = (c + self.nb_t as u64).min(self.next_t.saturating_sub(1));
 
         let center = &self.ring[slot_c * N_BINS..][..N_BINS];
         let fmax_c = &self.fmax[slot_c * N_BINS..][..N_BINS];
@@ -101,12 +114,12 @@ impl PeakDetector {
             // Candidates first (R3): `fmax_c[f]` already includes `v`, so `v < fmax_c[f]` means a
             // stronger cell in the same frame's window. Only the few bins that survive both cheap
             // tests are compared with the other frames of the window.
-            if v < PEAK_FLOOR_DB || v < fmax_c[f] {
+            if v < self.floor_db || v < fmax_c[f] {
                 continue;
             }
             let beaten = (t_lo..=t_hi)
                 .filter(|&t| t != c)
-                .any(|t| self.fmax[(t % RING as u64) as usize * N_BINS + f] > v);
+                .any(|t| self.fmax[(t % self.rows as u64) as usize * N_BINS + f] > v);
             if beaten || self.has_smaller_equal(c, f, v, t_lo) {
                 continue;
             }
@@ -120,10 +133,10 @@ impl PeakDetector {
 
     /// Is there a cell with the same value and a lexicographically smaller `(t', f')` in the window?
     fn has_smaller_equal(&self, c: u64, f: usize, v: f32, t_lo: u64) -> bool {
-        let f_lo = f.saturating_sub(PEAK_NB_F);
-        let f_hi = (f + PEAK_NB_F).min(N_BINS - 1);
+        let f_lo = f.saturating_sub(self.nb_f);
+        let f_hi = (f + self.nb_f).min(N_BINS - 1);
         for t in t_lo..=c {
-            let row = &self.ring[(t % RING as u64) as usize * N_BINS..][..N_BINS];
+            let row = &self.ring[(t % self.rows as u64) as usize * N_BINS..][..N_BINS];
             // Same frame: only smaller `f'`; earlier frames: the whole window.
             let f_end = if t == c { f } else { f_hi + 1 };
             if row[f_lo..f_end.max(f_lo)].contains(&v) {
@@ -149,6 +162,56 @@ mod tests {
         }
         d.flush(&mut out);
         out
+    }
+
+    fn found(mut d: PeakDetector, frames: &[Vec<f32>]) -> Vec<(u32, u16)> {
+        let mut out = Vec::new();
+        for fr in frames {
+            d.push_frame(fr, &mut out);
+        }
+        d.flush(&mut out);
+        out.iter().map(|p| (p.t, p.f)).collect()
+    }
+
+    #[test]
+    fn a_smaller_frequency_neighbourhood_keeps_a_closer_peak() {
+        let mut frames = blank(60);
+        frames[30][100] = 30.0;
+        frames[30][112] = 20.0; // 12 bins away
+        assert_eq!(
+            found(PeakDetector::with_params(15, 12, 8.0), &frames),
+            [(30, 100)]
+        );
+        assert_eq!(
+            found(PeakDetector::with_params(10, 12, 8.0), &frames),
+            [(30, 100), (30, 112)]
+        );
+    }
+
+    #[test]
+    fn a_smaller_time_neighbourhood_keeps_a_closer_peak() {
+        let mut frames = blank(70);
+        frames[30][100] = 30.0;
+        frames[40][100] = 20.0; // 10 frames later
+        assert_eq!(
+            found(PeakDetector::with_params(15, 12, 8.0), &frames),
+            [(30, 100)]
+        );
+        assert_eq!(
+            found(PeakDetector::with_params(15, 8, 8.0), &frames),
+            [(30, 100), (40, 100)]
+        );
+    }
+
+    #[test]
+    fn a_lower_floor_keeps_a_weaker_peak() {
+        let mut frames = blank(60);
+        frames[30][100] = 7.0;
+        assert_eq!(found(PeakDetector::with_params(15, 12, 8.0), &frames), []);
+        assert_eq!(
+            found(PeakDetector::with_params(15, 12, 6.0), &frames),
+            [(30, 100)]
+        );
     }
 
     fn blank(n: usize) -> Vec<Vec<f32>> {
@@ -231,6 +294,10 @@ mod tests {
         use super::super::*;
 
         pub struct ReferenceDetector {
+            nb_f: usize,
+            nb_t: usize,
+            floor_db: f32,
+            rows: usize,
             ring: Vec<f32>,
             fmax: Vec<f32>,
             silent: Vec<bool>,
@@ -238,18 +305,23 @@ mod tests {
         }
 
         impl ReferenceDetector {
-            pub fn new() -> Self {
+            pub fn new(nb_f: usize, nb_t: usize, floor_db: f32) -> Self {
+                let rows = 2 * nb_t + 1;
                 Self {
-                    ring: vec![f32::NEG_INFINITY; RING * N_BINS],
-                    fmax: vec![f32::NEG_INFINITY; RING * N_BINS],
-                    silent: vec![true; RING],
+                    nb_f,
+                    nb_t,
+                    floor_db,
+                    rows,
+                    ring: vec![f32::NEG_INFINITY; rows * N_BINS],
+                    fmax: vec![f32::NEG_INFINITY; rows * N_BINS],
+                    silent: vec![true; rows],
                     next_t: 0,
                 }
             }
 
             pub fn push_frame(&mut self, w: &[f32], out: &mut Vec<Peak>) {
                 let k = self.next_t;
-                let slot = (k % RING as u64) as usize;
+                let slot = (k % self.rows as u64) as usize;
                 let base = slot * N_BINS;
                 self.ring[base..base + N_BINS].copy_from_slice(&w[..N_BINS]);
                 let silent = w[..N_BINS].iter().all(|v| *v == f32::NEG_INFINITY);
@@ -258,8 +330,8 @@ mod tests {
                     self.fmax[base + f] = if silent {
                         f32::NEG_INFINITY
                     } else {
-                        let lo = f.saturating_sub(PEAK_NB_F);
-                        let hi = (f + PEAK_NB_F).min(N_BINS - 1);
+                        let lo = f.saturating_sub(self.nb_f);
+                        let hi = (f + self.nb_f).min(N_BINS - 1);
                         let mut m = f32::NEG_INFINITY;
                         for &v in &self.ring[base + lo..=base + hi] {
                             if v > m {
@@ -270,28 +342,28 @@ mod tests {
                     };
                 }
                 self.next_t += 1;
-                if k >= PEAK_NB_T as u64 {
-                    self.eval_center(k - PEAK_NB_T as u64, out);
+                if k >= self.nb_t as u64 {
+                    self.eval_center(k - self.nb_t as u64, out);
                 }
             }
 
             pub fn flush(&mut self, out: &mut Vec<Peak>) {
-                let first = self.next_t.saturating_sub(PEAK_NB_T as u64);
+                let first = self.next_t.saturating_sub(self.nb_t as u64);
                 for c in first..self.next_t {
                     self.eval_center(c, out);
                 }
             }
 
             fn eval_center(&self, c: u64, out: &mut Vec<Peak>) {
-                let slot_c = (c % RING as u64) as usize;
+                let slot_c = (c % self.rows as u64) as usize;
                 if self.silent[slot_c] {
                     return;
                 }
-                let t_lo = c.saturating_sub(PEAK_NB_T as u64);
-                let t_hi = (c + PEAK_NB_T as u64).min(self.next_t.saturating_sub(1));
+                let t_lo = c.saturating_sub(self.nb_t as u64);
+                let t_hi = (c + self.nb_t as u64).min(self.next_t.saturating_sub(1));
                 let mut tmax = [f32::NEG_INFINITY; N_BINS];
                 for t in t_lo..=t_hi {
-                    let row = &self.fmax[(t % RING as u64) as usize * N_BINS..][..N_BINS];
+                    let row = &self.fmax[(t % self.rows as u64) as usize * N_BINS..][..N_BINS];
                     for f in BIN_LO..=BIN_HI {
                         if row[f] > tmax[f] {
                             tmax[f] = row[f];
@@ -301,7 +373,7 @@ mod tests {
                 let center = &self.ring[slot_c * N_BINS..][..N_BINS];
                 for f in BIN_LO..=BIN_HI {
                     let v = center[f];
-                    if v < PEAK_FLOOR_DB || v < tmax[f] {
+                    if v < self.floor_db || v < tmax[f] {
                         continue;
                     }
                     if self.has_smaller_equal(c, f, v, t_lo) {
@@ -316,10 +388,10 @@ mod tests {
             }
 
             fn has_smaller_equal(&self, c: u64, f: usize, v: f32, t_lo: u64) -> bool {
-                let f_lo = f.saturating_sub(PEAK_NB_F);
-                let f_hi = (f + PEAK_NB_F).min(N_BINS - 1);
+                let f_lo = f.saturating_sub(self.nb_f);
+                let f_hi = (f + self.nb_f).min(N_BINS - 1);
                 for t in t_lo..=c {
-                    let row = &self.ring[(t % RING as u64) as usize * N_BINS..][..N_BINS];
+                    let row = &self.ring[(t % self.rows as u64) as usize * N_BINS..][..N_BINS];
                     let f_end = if t == c { f } else { f_hi + 1 };
                     if row[f_lo..f_end.max(f_lo)].contains(&v) {
                         return true;
@@ -379,8 +451,12 @@ mod tests {
     }
 
     fn reference_peaks(fr: &[Vec<f32>]) -> Vec<Peak> {
+        reference_peaks_with(fr, PEAK_NB_F, PEAK_NB_T, PEAK_FLOOR_DB)
+    }
+
+    fn reference_peaks_with(fr: &[Vec<f32>], nb_f: usize, nb_t: usize, floor: f32) -> Vec<Peak> {
         let mut want = Vec::new();
-        let mut d = reference::ReferenceDetector::new();
+        let mut d = reference::ReferenceDetector::new(nb_f, nb_t, floor);
         for f in fr {
             d.push_frame(f, &mut want);
         }
@@ -403,6 +479,21 @@ mod tests {
         #[test]
         fn sparse_ties_match_reference_detector(fr in sparse_frames()) {
             prop_assert_eq!(key(&run(&fr)), key(&reference_peaks(&fr)));
+        }
+
+        #[test]
+        fn other_neighbourhoods_match_reference_detector(
+            fr in sparse_frames(),
+            nb_f in 1usize..20,
+            nb_t in 1usize..15,
+        ) {
+            let mut got = Vec::new();
+            let mut d = PeakDetector::with_params(nb_f, nb_t, 6.0);
+            for f in &fr {
+                d.push_frame(f, &mut got);
+            }
+            d.flush(&mut got);
+            prop_assert_eq!(key(&got), key(&reference_peaks_with(&fr, nb_f, nb_t, 6.0)));
         }
     }
 

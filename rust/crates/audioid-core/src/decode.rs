@@ -403,6 +403,7 @@ where
                     src_rate: r,
                     mode: FpMode::Db,
                     energy_gate: true,
+                    robust: false,
                 };
                 match Fingerprinter::new(cfg) {
                     Ok(f) => {
@@ -456,6 +457,7 @@ pub fn compile_pcm(mono: &[f32], src_rate: u32) -> Result<CompileOutcome> {
         src_rate,
         mode: FpMode::Db,
         energy_gate: true,
+        robust: false,
     })?;
     let mut hashes = Vec::new();
     for chunk in mono.chunks(1 << 16) {

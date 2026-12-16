@@ -128,6 +128,7 @@ pub fn bench(lib_root: &Path, robust: bool) -> Result<()> {
         src_rate: audio.rate,
         mode: FpMode::Db,
         energy_gate: true,
+        robust: false,
     })?;
     let t0 = Instant::now();
     let mut hashes = Vec::new();
@@ -214,6 +215,7 @@ pub fn bench_eval(lib_root: &Path) -> Result<()> {
                 src_rate: MIC_RATE,
                 mode: FpMode::Query,
                 energy_gate: true,
+                robust: false,
             })?;
             let mut m = Matcher::new(index.clone(), preset(Sensitivity::Balanced), window);
             m.set_threads(threads);

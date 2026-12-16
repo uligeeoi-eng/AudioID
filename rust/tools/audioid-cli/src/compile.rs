@@ -101,6 +101,7 @@ pub fn fp_dump(path: &Path) -> Result<()> {
         src_rate: audio.rate,
         mode: FpMode::Db,
         energy_gate: true,
+        robust: false,
     })?;
     let started = Instant::now();
     let mut hashes = Vec::new();
