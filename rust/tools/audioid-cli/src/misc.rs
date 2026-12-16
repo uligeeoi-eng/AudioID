@@ -110,7 +110,7 @@ fn pct(sorted: &[f64], p: f64) -> f64 {
 }
 
 /// Performance numbers against the budgets of 00 §14 / 02 §19 (run it on a device build too).
-pub fn bench(lib_root: &Path) -> Result<()> {
+pub fn bench(lib_root: &Path, robust: bool) -> Result<()> {
     let lib = Lib::open(lib_root)?;
     let tracks: Vec<_> = lib
         .tracks()?
@@ -162,6 +162,7 @@ pub fn bench(lib_root: &Path) -> Result<()> {
         names,
         ListenSettings {
             pause_s: 0,
+            robust,
             ..ListenSettings::default()
         },
     )?;

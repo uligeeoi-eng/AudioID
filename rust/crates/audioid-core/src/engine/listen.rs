@@ -29,6 +29,8 @@ use crate::util::Shared;
 /// `|x| >= 0.99` of full scale counts as clipped.
 const CLIP_LEVEL: u16 = 32_440;
 const WATCHDOG_MS: i64 = 3_000;
+/// Shortest voting window of a robust session: weak evidence needs longer to add up.
+const ROBUST_MIN_WINDOW_S: u32 = 20;
 const SILENCE_SAMPLES: u64 = 2 * MIC_RATE as u64;
 /// `listen.level` is emitted at most 5 times per second of audio.
 const LEVEL_SAMPLES: u64 = (MIC_RATE / 5) as u64;
@@ -85,6 +87,8 @@ pub struct ListenSettings {
     /// Takes effect at the next session start only.
     pub energy_gate: bool,
     pub auto_stop_min: u32,
+    /// «Складні умови»: noise, quiet or far music. Takes effect at the next session start only.
+    pub robust: bool,
 }
 
 impl Default for ListenSettings {
@@ -99,6 +103,7 @@ impl Default for ListenSettings {
             repeat_min_gap_s: 15,
             energy_gate: true,
             auto_stop_min: 0,
+            robust: false,
         }
     }
 }
@@ -128,9 +133,18 @@ impl ListenSettings {
         }
     }
 
+    /// The window a session with these settings uses, in seconds.
+    pub fn effective_window_s(&self) -> u32 {
+        if self.robust {
+            self.window_s.max(ROBUST_MIN_WINDOW_S)
+        } else {
+            self.window_s
+        }
+    }
+
     /// Length of the voting window in query frames.
     pub fn window_frames(&self) -> u32 {
-        (self.window_s as u64 * SR_FP as u64 / HOP as u64) as u32
+        (self.effective_window_s() as u64 * SR_FP as u64 / HOP as u64) as u32
     }
 }
 
@@ -182,6 +196,8 @@ pub enum ListenMsg {
 
 pub struct ListenEngine {
     settings: Arc<Shared<ListenSettings>>,
+    /// `listen.robust` as it was when this session was created.
+    robust: bool,
     tx: Sender<ListenMsg>,
     names: Arc<HashMap<i64, String>>,
     index: Arc<dyn PostingSource>,
@@ -233,10 +249,12 @@ impl ListenEngine {
         let fp = Fingerprinter::new(FpConfig {
             src_rate: MIC_RATE,
             mode: FpMode::Query,
-            energy_gate: s.energy_gate,
+            // Quiet music is the point of a robust session, so nothing is skipped as silence.
+            energy_gate: s.energy_gate && !s.robust,
         })?;
         let matcher = Matcher::new(index.clone(), s.tuning().0, s.window_frames());
         Ok(Self {
+            robust: s.robust,
             settings,
             tx,
             names,
@@ -302,6 +320,14 @@ impl ListenEngine {
         self.phase
     }
 
+    /// The live settings, except for what stays fixed for the whole session.
+    fn live(&self) -> ListenSettings {
+        ListenSettings {
+            robust: self.robust,
+            ..(*self.settings.get()).clone()
+        }
+    }
+
     /// Diagnostics of the last matcher evaluation (CLI calibration, logs).
     pub fn last_eval(&self) -> crate::matcher::EvalInfo {
         self.matcher.last_info()
@@ -327,10 +353,9 @@ impl ListenEngine {
     }
 
     pub fn snapshot(&self) -> ListenSnapshot {
-        let s = self.settings.get();
         ListenSnapshot {
             phase: self.phase,
-            window_ms: s.window_s * 1000,
+            window_ms: self.live().effective_window_s() * 1000,
             listened_ms: self.listened_ms(),
             pause_left_ms: (self.phase == Phase::Cooldown)
                 .then(|| (self.cooldown_until_ms - self.last_now_ms).max(0)),
@@ -361,7 +386,7 @@ impl ListenEngine {
             self.watchdog = false;
             self.refresh_degraded();
         }
-        let settings = self.settings.get();
+        let settings = self.live();
 
         self.f32buf.clear();
         self.f32buf.extend(pcm.iter().map(|&s| s as f32 / 32768.0));
@@ -920,6 +945,79 @@ mod tests {
         assert_eq!(h.engine.fail("E_MIC_UNAVAILABLE"), Directive::Stop);
         assert_eq!(h.engine.snapshot().error_code, Some("E_MIC_UNAVAILABLE"));
         assert_eq!(h.engine.phase(), Phase::Error);
+    }
+
+    // `listen.robust` («Складні умови»). It is read once, when the session starts.
+
+    fn robust() -> ListenSettings {
+        ListenSettings {
+            robust: true,
+            ..ListenSettings::default()
+        }
+    }
+
+    #[test]
+    fn robust_listening_uses_a_window_of_at_least_20_s() {
+        let window_ms = |s: ListenSettings| harness(None, s).0.engine.snapshot().window_ms;
+        assert_eq!(window_ms(ListenSettings::default()), 10_000);
+        assert_eq!(window_ms(robust()), 20_000);
+        let long = ListenSettings {
+            window_s: 35,
+            ..robust()
+        };
+        assert_eq!(window_ms(long), 35_000);
+    }
+
+    #[test]
+    fn robust_is_fixed_when_listening_starts() {
+        let (h, _) = harness(None, ListenSettings::default());
+        h.settings.set(robust());
+        assert_eq!(h.engine.snapshot().window_ms, 10_000);
+        let (h, _) = harness(None, robust());
+        h.settings.set(ListenSettings::default());
+        assert_eq!(h.engine.snapshot().window_ms, 20_000);
+    }
+
+    #[test]
+    fn robust_listening_joins_evidence_from_both_sides_of_a_long_interruption() {
+        // 4 s of the track, 10 s of something else, 5 s of the track again. Only a window that
+        // still holds the first part can see the 8 s span these thresholds ask for.
+        let recognised = |robust: bool| {
+            let mut s = ListenSettings {
+                robust,
+                sensitivity: Sensitivity::Custom,
+                ..ListenSettings::default()
+            };
+            s.custom.preset.min_span_ms = 8000;
+            let (mut h, sig) = harness(None, s);
+            let mut x = clip(&sig[1], 5.0, 9.0).to_vec();
+            x.extend(mic_signal(999, 10.0));
+            x.extend_from_slice(clip(&sig[1], 19.0, 24.0));
+            h.feed_until_directive(&x);
+            h.matches().first().map(|m| m.track_id)
+        };
+        assert_eq!(recognised(false), None);
+        assert_eq!(recognised(true), Some(2));
+    }
+
+    #[test]
+    fn robust_listening_does_not_skip_quiet_music_as_silence() {
+        let recognised = |robust: bool| {
+            let s = ListenSettings {
+                robust,
+                ..ListenSettings::default()
+            };
+            assert!(s.energy_gate, "the user's own setting stays on");
+            let (mut h, sig) = harness(None, s);
+            let quiet: Vec<f32> = clip(&sig[1], 5.0, 35.0)
+                .iter()
+                .map(|v| v * 0.0012)
+                .collect();
+            h.feed_until_directive(&quiet);
+            h.matches().first().map(|m| m.track_id)
+        };
+        assert_eq!(recognised(false), None);
+        assert_eq!(recognised(true), Some(2));
     }
 
     #[test]

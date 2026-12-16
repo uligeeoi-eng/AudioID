@@ -307,7 +307,8 @@ impl Engine {
 
 pub(crate) fn idle_listen_state(ctx: &Ctx) -> Value {
     json!({
-        "state": "idle", "since_ms": 0, "window_ms": ctx.settings.int("listen.window_s") * 1000,
+        "state": "idle", "since_ms": 0,
+        "window_ms": ctx.settings.listen_shared().get().effective_window_s() * 1000,
         "listened_ms": 0, "pause_left_ms": null, "level_db": null, "confidence": 0.0,
         "now_playing": null, "degraded": [], "index": null, "error": null,
     })

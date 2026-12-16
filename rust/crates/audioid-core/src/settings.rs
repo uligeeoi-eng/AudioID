@@ -127,6 +127,7 @@ const DEFS: &[(&str, Kind)] = &[
         },
     ),
     ("listen.energy_gate", Kind::Bool(true)),
+    ("listen.robust", Kind::Bool(false)),
     (
         "listen.auto_stop_min",
         Kind::Int {
@@ -438,6 +439,7 @@ impl SettingsStore {
                 repeat_min_gap_s: self.int("listen.repeat_min_gap_s") as u32,
                 energy_gate: self.bool("listen.energy_gate"),
                 auto_stop_min: self.int("listen.auto_stop_min") as u32,
+                robust: self.bool("listen.robust"),
             }
             .clamped(),
         );
@@ -465,8 +467,20 @@ mod tests {
         assert_eq!(v["history.max_rows"], 5000);
         assert_eq!(v["ui.theme"], "system");
         assert_eq!(v["compile.auto_dup_scan"], true);
-        assert_eq!(v.as_object().unwrap().len(), 23);
+        assert_eq!(v["listen.robust"], false);
+        assert_eq!(v.as_object().unwrap().len(), 24);
         assert_eq!(v["memory.limit_mb"], 0, "automatic by default");
+    }
+
+    #[test]
+    fn robust_reaches_the_listen_engine_and_survives_a_reload() {
+        let (_d, db) = test_db();
+        let s = SettingsStore::load(&db, false).unwrap();
+        s.set(&db, &patch(json!({ "listen.robust": true })))
+            .unwrap();
+        assert!(s.listen_shared().get().robust);
+        let again = SettingsStore::load(&db, false).unwrap();
+        assert!(again.listen_shared().get().robust);
     }
 
     #[test]

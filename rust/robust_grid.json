@@ -1,0 +1,11 @@
+[
+  { "name": "clean" },
+  { "name": "snr5", "snr_db": 5 },
+  { "name": "snr0", "snr_db": 0 },
+  { "name": "snr-5", "snr_db": -5 },
+  { "name": "pink0", "snr_db": 0, "pink": true },
+  { "name": "quiet-40dB", "gain_db": -40 },
+  { "name": "quiet-50dB", "gain_db": -50 },
+  { "name": "room", "ir": "room.wav" },
+  { "name": "far", "ir": "room.wav", "snr_db": 5, "pink": true, "gain_db": -35 }
+]
