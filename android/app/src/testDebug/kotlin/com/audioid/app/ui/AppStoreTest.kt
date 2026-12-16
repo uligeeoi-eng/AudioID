@@ -1,5 +1,6 @@
 package com.audioid.app.ui
 
+import com.audioid.app.api.CoreResult
 import com.audioid.app.api.CoreStartup
 import com.audioid.app.fake.Scenario
 import com.audioid.app.ui.model.ListenRun
@@ -9,6 +10,7 @@ import com.audioid.app.ui.model.jsonOf
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -96,6 +98,17 @@ class AppStoreTest {
         val d = kotlinx.coroutines.CompletableDeferred<UiMsg>()
         val j = r.scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { d.complete(r.store.messages.first()) }
         r.store.call("collection.rename", jsonOf("id" to 9999, "name" to "x"))
+        val m = withTimeout(3000) { d.await() } as UiMsg.Error
+        assertEquals("E_NOT_FOUND", m.code); j.cancel(); r.close()
+    }
+
+    /** Q2: a cancelled system dialog arrives as `E_STATE{reason:"cancelled"}` and must stay silent; the next real error is shown. */
+    @Test fun aCancelledSystemDialogIsNotShownAsAnError() = runTest {
+        val r = Rig(fast(10)).boot()
+        val d = kotlinx.coroutines.CompletableDeferred<UiMsg>()
+        val j = r.scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { d.complete(r.store.messages.first()) }
+        r.store.report(CoreResult.Err("E_STATE", false, JSONObject().put("reason", "cancelled"), ""))
+        r.store.report(CoreResult.Err("E_NOT_FOUND", false, JSONObject(), ""))
         val m = withTimeout(3000) { d.await() } as UiMsg.Error
         assertEquals("E_NOT_FOUND", m.code); j.cancel(); r.close()
     }
