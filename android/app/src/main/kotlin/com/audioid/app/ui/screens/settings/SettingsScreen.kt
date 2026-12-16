@@ -93,7 +93,7 @@ fun SettingsScreen(store: AppStore, vm: SettingsViewModel) {
 
             Group(R.string.settings_group_listen) {
                 val w = s.range(SettingKeys.WINDOW_S, 8, 60)
-                SliderRow(stringResource(R.string.setting_window), s.int(SettingKeys.WINDOW_S, 10), w.min, w.max, stringResource(R.string.unit_s)) { vm.set(SettingKeys.WINDOW_S, it) }
+                SliderRow(stringResource(R.string.setting_window), s.windowS(), s.windowMinS(), w.max, stringResource(R.string.unit_s)) { vm.set(SettingKeys.WINDOW_S, it) }
                 val pr = s.range(SettingKeys.PAUSE_S, 0, 600)
                 val pause = s.int(SettingKeys.PAUSE_S, 5)
                 val lastPause = rememberLastValue(pause, pause > 0, PAUSE_DEFAULT_S)
@@ -109,6 +109,9 @@ fun SettingsScreen(store: AppStore, vm: SettingsViewModel) {
                     hint = stringResource(listOf(R.string.sens_hint_strict, R.string.sens_hint_balanced, R.string.sens_hint_sensitive, R.string.sens_hint_custom)[SENS.indexOf(s.str(SettingKeys.SENSITIVITY, "balanced")).coerceAtLeast(0)]),
                 ) { vm.set(SettingKeys.SENSITIVITY, SENS[it]) }
                 if (s.str(SettingKeys.SENSITIVITY, "balanced") == "custom") CustomTuning(s, vm)
+                val robust = s.bool(SettingKeys.ROBUST)
+                SwitchRow(stringResource(R.string.setting_robust), robust) { vm.set(SettingKeys.ROBUST, it) }
+                Mut(stringResource(R.string.setting_robust_hint), Modifier.padding(bottom = 8.dp))
                 SwitchRow(stringResource(R.string.setting_repeat_guard), s.bool(SettingKeys.REPEAT_GUARD, true)) { vm.set(SettingKeys.REPEAT_GUARD, it) }
                 if (s.bool(SettingKeys.REPEAT_GUARD, true)) {
                     val gap = s.range(SettingKeys.REPEAT_MIN_GAP_S, 5, 120)
@@ -125,7 +128,8 @@ fun SettingsScreen(store: AppStore, vm: SettingsViewModel) {
                     stringResource(R.string.setting_auto_stop_after), stop, maxOf(stopRange.min, AUTO_STOP_STEP_MIN), minOf(stopRange.max, AUTO_STOP_SLIDER_MAX_MIN),
                     stringResource(R.string.unit_min), step = AUTO_STOP_STEP_MIN,
                 ) { vm.set(SettingKeys.AUTO_STOP_MIN, it) }
-                SwitchRow(stringResource(R.string.setting_energy_gate), s.bool(SettingKeys.ENERGY_GATE, true)) { vm.set(SettingKeys.ENERGY_GATE, it) }
+                // A robust session never skips quiet audio, so the switch would do nothing.
+                if (!robust) SwitchRow(stringResource(R.string.setting_energy_gate), s.bool(SettingKeys.ENERGY_GATE, true)) { vm.set(SettingKeys.ENERGY_GATE, it) }
                 val th = s.range(SettingKeys.LISTEN_THREADS, 1, 4)
                 if (th.max > th.min) {
                     SliderRow(stringResource(R.string.setting_listen_threads), s.int(SettingKeys.LISTEN_THREADS, 1), th.min, th.max, "") { vm.set(SettingKeys.LISTEN_THREADS, it) }

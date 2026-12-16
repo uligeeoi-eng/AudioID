@@ -300,6 +300,8 @@
     <string name="setting_pause">Пауза після розпізнавання</string>
     <string name="setting_repeat_gap">Інтервал повтору</string>
     <string name="setting_repeat_guard">Не дублювати сповіщення</string>
+    <string name="setting_robust">Складні умови</string>
+    <string name="setting_robust_hint">Для шуму й тихої або далекої музики. Витрачає більше батареї. Діє з наступного запуску слухання</string>
     <string name="setting_sensitivity">Чутливість</string>
     <string name="setting_system_notifications">Налаштування сповіщень системи</string>
     <string name="setting_window">Вікно аналізу</string>

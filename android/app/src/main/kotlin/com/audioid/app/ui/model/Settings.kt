@@ -11,6 +11,7 @@ object SettingKeys {
     const val REPEAT_GUARD = "listen.repeat_guard"
     const val REPEAT_MIN_GAP_S = "listen.repeat_min_gap_s"
     const val ENERGY_GATE = "listen.energy_gate"
+    const val ROBUST = "listen.robust"
     const val AUTO_STOP_MIN = "listen.auto_stop_min"
     const val LISTEN_THREADS = "listen.threads"
     const val INDEX_RAM = "listen.index_ram_mb"
@@ -33,6 +34,9 @@ object SettingKeys {
 @Immutable
 data class IntRangeSpec(val min: Int, val max: Int)
 
+/** Shortest window of a session with `listen.robust` on; the core applies the same floor. */
+const val ROBUST_MIN_WINDOW_S = 20
+
 /** `settings.get` / `settings.changed`: values, defaults and ranges all come from the core. */
 @Immutable
 data class SettingsState(
@@ -45,6 +49,18 @@ data class SettingsState(
     fun str(key: String, fallback: String = ""): String = values[key] as? String ?: defaults[key] as? String ?: fallback
     fun range(key: String, fMin: Int, fMax: Int): IntRangeSpec = ranges[key] ?: IntRangeSpec(fMin, fMax)
     fun withValues(v: Map<String, Any?>) = copy(values = values + v)
+
+    /** Lowest window the slider offers, in seconds. */
+    fun windowMinS(): Int {
+        val min = range(SettingKeys.WINDOW_S, 8, 60).min
+        return if (bool(SettingKeys.ROBUST)) maxOf(min, ROBUST_MIN_WINDOW_S) else min
+    }
+
+    /** The window the next listening session uses, in seconds. The stored value is not changed. */
+    fun windowS(): Int {
+        val stored = int(SettingKeys.WINDOW_S, 10)
+        return if (bool(SettingKeys.ROBUST)) maxOf(stored, ROBUST_MIN_WINDOW_S) else stored
+    }
 
     companion object {
         val EMPTY = SettingsState()

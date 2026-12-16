@@ -87,6 +87,14 @@ class FakeCoreContractTest {
         scope.cancel()
     }
 
+    @Test fun robustListeningReportsTheWiderWindow() = runTest {
+        val a = api()
+        assertEquals(10_000L, a.ok("listen.state").getLong("window_ms"))
+        a.ok("settings.set", jsonOf("patch" to jsonOf("listen.robust" to true)))
+        assertEquals(20_000L, a.ok("listen.state").getLong("window_ms"))
+        scope.cancel()
+    }
+
     @Test fun packRules() = runTest {
         val a = api()
         assertEquals("E_BAD_REQUEST", a.err("pack.export", jsonOf("collection_id" to 1, "selection" to jsonOf("ids" to JSONArray()))))

@@ -11,6 +11,7 @@ import com.audioid.app.ui.model.QueueRun
 import com.audioid.app.ui.model.QueueState
 import com.audioid.app.ui.model.Selection
 import com.audioid.app.ui.model.SelectionState
+import com.audioid.app.ui.model.SettingsState
 import com.audioid.app.ui.model.TrackRow
 import com.audioid.app.ui.model.TrackStatus
 import com.audioid.app.ui.nav.NavState
@@ -25,6 +26,14 @@ import java.time.ZoneId
 
 class PureLogicTest {
     private val utc = ZoneId.of("UTC")
+
+    // ---- listen.robust (00 §7.4) ----
+    @Test fun robustRaisesTheShownWindowTo20Seconds() {
+        fun s(window: Int, robust: Boolean) = SettingsState(values = mapOf("listen.window_s" to window, "listen.robust" to robust))
+        assertEquals(10, s(10, false).windowS()); assertEquals(8, s(10, false).windowMinS())
+        assertEquals(20, s(10, true).windowS()); assertEquals(20, s(10, true).windowMinS())
+        assertEquals(35, s(35, true).windowS())
+    }
 
     // ---- plural (01 §8) ----
     @Test fun pluralRules() {
