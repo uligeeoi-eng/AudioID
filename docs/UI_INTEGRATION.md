@@ -38,7 +38,7 @@ dependencies {
     testImplementation("org.json:json:20240303")   // справжній org.json для JVM-тестів (в android.jar він «не замокований»)
 }
 ```
-Тести: `./gradlew :app:testDebugUnitTest` (FakeCoreApi у `src/debug`). Контракт-тест читає `../../docs/contract-fixtures` відносно модуля `android/app`.
+Тести: `./gradlew :app:testDebugUnitTest :app:testReleaseUnitTest`. Тести, що потребують `FakeCoreApi` (`src/debug`), лежать у `src/testDebug`, решта в `src/test` і працюють в обох варіантах. Контракт-тест читає `../../docs/contract-fixtures` відносно модуля `android/app`.
 
 ## 4. Команди та події, які використовує UI
 Команди: `app.hello, app.snapshot, app.open_system_settings, perm.request, settings.set, library.pick, library.list, library.get, library.stats, library.remove, library.scan_sources, library.scan_duplicates, collection.list/create/rename/delete/add_tracks/remove_tracks, queue.add/start/pause/resume/cancel/remove/retry_failed, listen.start/stop, index.rebuild, history.list/delete/clear, backup.export/import, pack.export/import, diag.info, diag.export_logs`. `settings.get` UI не викликає (значення, межі й дефолти приходять у `app.snapshot` і `settings.changed`), але фікстура й Fake її мають. Внутрішні команди §8.3a (`library.import`, `pack.export_to_fd`…) UI не викликає, Fake відповідає на них `E_UNKNOWN_CMD`.

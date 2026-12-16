@@ -108,6 +108,8 @@ class AppStore(
     }
 
     fun report(e: CoreResult.Err, retry: (() -> Unit)? = null) {
+        // The user closed the system dialog themselves (D-S07, Q2): their own choice, not a failure to show.
+        if (e.code == "E_STATE" && e.details.optString("reason") == "cancelled") return
         _messages.tryEmit(UiMsg.Error(e.code, e.retryable, if (e.retryable) retry else null, e.details.optString("reason").ifEmpty { null }))
     }
 

@@ -4,7 +4,7 @@ Scope: everything that touches Android on behalf of the Rust core — JNI bridge
 microphone pipe, foreground services, notifications, permissions, logs. No domain logic (see `docs/DECISIONS_LOG.md`).
 
 ```
-./gradlew :app:testDebugUnitTest -PskipRust     # JVM tests, no NDK needed
+./gradlew :app:testDebugUnitTest :app:testReleaseUnitTest -PskipRust   # JVM tests, no NDK needed
 ./gradlew :app:assembleDebug                    # runs cargo-ndk (needs ../rust); add -PskipRust to skip
 ./gradlew checkManifestPermissions checkElfAlignment
 ./gradlew :app:connectedDebugAndroidTest        # device/emulator

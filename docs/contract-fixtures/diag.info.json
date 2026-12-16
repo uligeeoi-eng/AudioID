@@ -13,7 +13,13 @@
         "abi": "arm64-v8a",
         "thermal": "none",
         "battery_optimized": true,
-        "last_exit_reasons": [],
+        "last_exit_reasons": [
+          {
+            "reason": "REASON_LOW_MEMORY",
+            "timestamp_ms": 1764582000000,
+            "importance": 400
+          }
+        ],
         "cpu": {
           "abi": "arm64-v8a",
           "features": [

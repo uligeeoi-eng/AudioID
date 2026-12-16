@@ -128,7 +128,9 @@ jobs:
 
       - name: Self-test of the CI scripts
         if: ${{ env.RUN_CHECKS == 'true' }}
-        run: tools/tests/resolve-version-test.sh
+        run: |
+          tools/tests/resolve-version-test.sh
+          python3 -I tools/tests/size_budget_test.py
 
       - name: Validate Gradle wrapper
         uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
@@ -211,7 +213,7 @@ jobs:
         id: unit_tests
         if: ${{ env.RUN_CHECKS == 'true' }}
         working-directory: android
-        run: ../tools/run-logged.sh unit-tests ./gradlew :app:testDebugUnitTest -PskipRust --console=plain --continue
+        run: ../tools/run-logged.sh unit-tests ./gradlew :app:testDebugUnitTest :app:testReleaseUnitTest -PskipRust --console=plain --continue
 
       - name: Compile instrumented tests (not executed, no ARM64 device)
         id: android_test_compile
