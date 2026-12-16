@@ -7,19 +7,6 @@ import com.audioid.app.ui.store.AppStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
-
-fun runTest(block: suspend CoroutineScope.() -> Unit) = runBlocking { withTimeout(30_000) { block() } }
-
-suspend fun awaitUntil(timeoutMs: Long = 8_000, what: String = "condition", cond: () -> Boolean) {
-    val end = System.currentTimeMillis() + timeoutMs
-    while (!cond()) {
-        if (System.currentTimeMillis() > end) throw AssertionError("timeout waiting for $what")
-        delay(10)
-    }
-}
 
 /** Fake core + store on an independent scope; fast timings so tests run in milliseconds. */
 class Rig(scenario: Scenario = Scenario(tracks = 120), debounce: Long = 20) {
