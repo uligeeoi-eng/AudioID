@@ -113,7 +113,7 @@ object AppGraph {
 
     /** Replaceable in instrumented tests (e.g. a WAV-file source instead of the microphone). */
     var pcmSourceFactory: (Context, (Boolean) -> Unit) -> PcmSource =
-        { ctx, onSilenced -> AudioRecordSource(ctx, onSilenced, log) }
+        { ctx, onSilenced -> AudioRecordSource(ctx, onSilenced, log, preferVoice = settings.micVoice) }
 
     /** Replaceable in tests: the JNI initialisation call. */
     var nativeInit: (String, HostCallbacks) -> Int = { cfg, h ->

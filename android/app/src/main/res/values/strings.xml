@@ -302,6 +302,9 @@
     <string name="setting_repeat_guard">Не дублювати сповіщення</string>
     <string name="setting_robust">Складні умови</string>
     <string name="setting_robust_hint">Для шуму й тихої або далекої музики. Витрачає більше батареї. Діє з наступного запуску слухання</string>
+    <string name="setting_mic_voice">Тест: мікрофон для мови</string>
+    <string name="setting_mic_voice_hint">Вимкнено: сирий мікрофон, як зараз. Увімкнено: мікрофон для розпізнавання мови. Після перемикання зупиніть і знову запустіть слухання</string>
+    <string name="setting_mic_voice_same">На цьому телефоні немає сирого мікрофона, тож обидва положення однакові</string>
     <string name="setting_sensitivity">Чутливість</string>
     <string name="setting_system_notifications">Налаштування сповіщень системи</string>
     <string name="setting_window">Вікно аналізу</string>

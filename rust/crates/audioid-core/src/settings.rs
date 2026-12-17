@@ -128,6 +128,8 @@ const DEFS: &[(&str, Kind)] = &[
     ),
     ("listen.energy_gate", Kind::Bool(true)),
     ("listen.robust", Kind::Bool(false)),
+    // Temporary, test/mic-compare only: the app tries VOICE_RECOGNITION before UNPROCESSED.
+    ("listen.mic_voice", Kind::Bool(false)),
     (
         "listen.auto_stop_min",
         Kind::Int {
@@ -468,7 +470,8 @@ mod tests {
         assert_eq!(v["ui.theme"], "system");
         assert_eq!(v["compile.auto_dup_scan"], true);
         assert_eq!(v["listen.robust"], false);
-        assert_eq!(v.as_object().unwrap().len(), 24);
+        assert_eq!(v["listen.mic_voice"], false);
+        assert_eq!(v.as_object().unwrap().len(), 25);
         assert_eq!(v["memory.limit_mb"], 0, "automatic by default");
     }
 

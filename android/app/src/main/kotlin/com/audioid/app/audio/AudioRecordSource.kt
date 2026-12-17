@@ -26,6 +26,7 @@ class AudioRecordSource(
     private val ctx: Context,
     private val onSilenced: (Boolean) -> Unit,
     private val log: AppLog,
+    private val preferVoice: Boolean = false,
 ) : PcmSource {
 
     private val audioManager = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -41,7 +42,8 @@ class AudioRecordSource(
             return false
         }
         val bufferBytes = maxOf(minBuf * 4, RATE * 2)
-        for (source in candidateSources()) {
+        val rawSupported = audioManager.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED) == "true"
+        for (source in orderSources(rawSupported, preferVoice)) {
             val r = tryCreate(source, bufferBytes) ?: continue
             record = r
             configure(r, source)
@@ -71,16 +73,6 @@ class AudioRecordSource(
         effects.clear()
         record?.let { runCatching { it.release() } }
         record = null
-    }
-
-    private fun candidateSources(): List<Int> {
-        val list = ArrayList<Int>(3)
-        if (audioManager.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED) == "true") {
-            list += MediaRecorder.AudioSource.UNPROCESSED
-        }
-        list += MediaRecorder.AudioSource.VOICE_RECOGNITION
-        list += MediaRecorder.AudioSource.MIC
-        return list
     }
 
     @SuppressLint("MissingPermission")   // RECORD_AUDIO is verified by ServiceController before the service starts
@@ -147,6 +139,13 @@ class AudioRecordSource(
     }
 
     companion object {
+        /** Sources in the order they are tried. [preferVoice] is the temporary comparison switch. */
+        internal fun orderSources(rawSupported: Boolean, preferVoice: Boolean): List<Int> {
+            val raw = if (rawSupported) listOf(MediaRecorder.AudioSource.UNPROCESSED) else emptyList()
+            val voice = listOf(MediaRecorder.AudioSource.VOICE_RECOGNITION)
+            return (if (preferVoice) voice + raw else raw + voice) + MediaRecorder.AudioSource.MIC
+        }
+
         private const val TAG = "mic"
         const val RATE = 44_100
         private const val CHANNEL = AudioFormat.CHANNEL_IN_MONO

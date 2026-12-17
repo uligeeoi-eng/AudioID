@@ -1,5 +1,6 @@
 package com.audioid.app.ui.screens.settings
 
+import android.media.AudioManager
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +25,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -112,6 +114,7 @@ fun SettingsScreen(store: AppStore, vm: SettingsViewModel) {
                 val robust = s.bool(SettingKeys.ROBUST)
                 SwitchRow(stringResource(R.string.setting_robust), robust) { vm.set(SettingKeys.ROBUST, it) }
                 Mut(stringResource(R.string.setting_robust_hint), Modifier.padding(bottom = 8.dp))
+                MicTestRow(s, vm)
                 SwitchRow(stringResource(R.string.setting_repeat_guard), s.bool(SettingKeys.REPEAT_GUARD, true)) { vm.set(SettingKeys.REPEAT_GUARD, it) }
                 if (s.bool(SettingKeys.REPEAT_GUARD, true)) {
                     val gap = s.range(SettingKeys.REPEAT_MIN_GAP_S, 5, 120)
@@ -274,6 +277,15 @@ private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
         Txt(label, Modifier.weight(1f))
         AudioSwitch(checked, label, onChange)
     }
+}
+
+/** Temporary, test/mic-compare only: lets one build compare the two microphone sources on a phone. */
+@Composable
+private fun MicTestRow(s: SettingsState, vm: SettingsViewModel) {
+    val audio = LocalContext.current.getSystemService(AudioManager::class.java)
+    val rawSupported = audio?.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED) == "true"
+    SwitchRow(stringResource(R.string.setting_mic_voice), s.bool(SettingKeys.MIC_VOICE)) { vm.set(SettingKeys.MIC_VOICE, it) }
+    Mut(stringResource(if (rawSupported) R.string.setting_mic_voice_hint else R.string.setting_mic_voice_same), Modifier.padding(bottom = 8.dp))
 }
 
 /** Sliders of the `custom` sensitivity: every threshold the presets set, within the core's ranges. */

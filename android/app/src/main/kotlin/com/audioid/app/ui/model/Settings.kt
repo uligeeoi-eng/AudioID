@@ -12,6 +12,7 @@ object SettingKeys {
     const val REPEAT_MIN_GAP_S = "listen.repeat_min_gap_s"
     const val ENERGY_GATE = "listen.energy_gate"
     const val ROBUST = "listen.robust"
+    const val MIC_VOICE = "listen.mic_voice"
     const val AUTO_STOP_MIN = "listen.auto_stop_min"
     const val LISTEN_THREADS = "listen.threads"
     const val INDEX_RAM = "listen.index_ram_mb"
