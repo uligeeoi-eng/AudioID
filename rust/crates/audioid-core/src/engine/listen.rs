@@ -521,7 +521,13 @@ impl ListenEngine {
             Verdict::Fire
         };
         if verdict == Verdict::Suppress {
-            return Directive::None; // same playback: only now_playing is refreshed
+            // Same playback: only now_playing is refreshed. The long window of a robust session
+            // would otherwise fill with votes for this track, and the next one would have to
+            // outvote all of them.
+            if s.robust {
+                self.matcher.reset();
+            }
+            return Directive::None;
         }
 
         let _ = self.tx.send(ListenMsg::Match(MatchAccepted {
@@ -1034,6 +1040,27 @@ mod tests {
         };
         let (normal, robust) = (peaks(false), peaks(true));
         assert!(robust > normal, "{normal} peaks normally, {robust} robust");
+    }
+
+    #[test]
+    fn robust_listening_is_not_held_back_by_the_previous_song() {
+        // The first song plays long enough to be matched again and again (and suppressed by the
+        // repeat guard), then the second one starts. Votes for the first must not fill the window.
+        let waited_ms = |s: ListenSettings| {
+            let (mut h, sig) = harness(None, s);
+            let mut x = clip(&sig[0], 0.0, 38.0).to_vec();
+            x.extend_from_slice(clip(&sig[1], 5.0, 35.0));
+            h.feed(&x);
+            let hits = h.matches();
+            let next = hits.iter().find(|m| m.track_id == 2);
+            next.expect("the second song was never announced").now_ms - (1_000 + 38_000)
+        };
+        let normal = waited_ms(ListenSettings::default());
+        let robust = waited_ms(robust());
+        assert!(
+            robust <= normal + 2_500,
+            "second song announced after {robust} ms robust, {normal} ms normally"
+        );
     }
 
     #[test]
