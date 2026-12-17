@@ -1064,6 +1064,37 @@ mod tests {
     }
 
     #[test]
+    fn a_settings_change_during_a_session_does_not_switch_robust_mode() {
+        // `listen.robust` is latched when the session is created. Flipping it while the session
+        // runs must change neither how a repeated match is handled nor the window.
+        let waited_ms = |start: ListenSettings, then: ListenSettings| {
+            let (mut h, sig) = harness(None, start);
+            h.settings.set(then);
+            let mut x = clip(&sig[0], 0.0, 38.0).to_vec();
+            x.extend_from_slice(clip(&sig[1], 5.0, 35.0));
+            h.feed(&x);
+            let window_ms = h.engine.snapshot().window_ms;
+            let next = h.matches().into_iter().find(|m| m.track_id == 2);
+            let at = next.expect("the second song was never announced").now_ms;
+            (at - (1_000 + 38_000), window_ms)
+        };
+        let normal = ListenSettings::default();
+        let (steady_normal, window_normal) = waited_ms(normal.clone(), normal.clone());
+        let (steady_robust, window_robust) = waited_ms(robust(), robust());
+        let (to_normal, window_to_normal) = waited_ms(robust(), normal.clone());
+        let (to_robust, window_to_robust) = waited_ms(normal.clone(), robust());
+        assert_eq!(
+            (to_normal, window_to_normal),
+            (steady_robust, window_robust)
+        );
+        assert_eq!(
+            (to_robust, window_to_robust),
+            (steady_normal, window_normal)
+        );
+        assert_ne!(steady_robust, steady_normal);
+    }
+
+    #[test]
     fn settings_are_clamped() {
         let s = ListenSettings {
             window_s: 1,

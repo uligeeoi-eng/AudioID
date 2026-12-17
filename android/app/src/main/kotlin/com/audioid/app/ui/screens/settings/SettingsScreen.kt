@@ -93,7 +93,11 @@ fun SettingsScreen(store: AppStore, vm: SettingsViewModel) {
 
             Group(R.string.settings_group_listen) {
                 val w = s.range(SettingKeys.WINDOW_S, 8, 60)
-                SliderRow(stringResource(R.string.setting_window), s.windowS(), s.windowMinS(), w.max, stringResource(R.string.unit_s)) { vm.set(SettingKeys.WINDOW_S, it) }
+                // The window stored before the slider was touched; see SettingsState.windowToStore.
+                val storedWindow = remember(s.bool(SettingKeys.ROBUST)) { s.int(SettingKeys.WINDOW_S, 10) }
+                SliderRow(stringResource(R.string.setting_window), s.windowS(), s.windowMinS(), w.max, stringResource(R.string.unit_s)) {
+                    vm.set(SettingKeys.WINDOW_S, s.windowToStore(it, storedWindow))
+                }
                 val pr = s.range(SettingKeys.PAUSE_S, 0, 600)
                 val pause = s.int(SettingKeys.PAUSE_S, 5)
                 val lastPause = rememberLastValue(pause, pause > 0, PAUSE_DEFAULT_S)

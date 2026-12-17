@@ -62,6 +62,14 @@ data class SettingsState(
         return if (bool(SettingKeys.ROBUST)) maxOf(stored, ROBUST_MIN_WINDOW_S) else stored
     }
 
+    /**
+     * The value to store when the window slider is moved to [picked]. While `listen.robust` is on the slider stops at
+     * 20 s, so dragging back to that floor must not replace a shorter window the person chose for normal listening:
+     * [original] is the stored window from before the slider was touched.
+     */
+    fun windowToStore(picked: Int, original: Int): Int =
+        if (bool(SettingKeys.ROBUST) && picked <= ROBUST_MIN_WINDOW_S && original < ROBUST_MIN_WINDOW_S) original else picked
+
     companion object {
         val EMPTY = SettingsState()
 
