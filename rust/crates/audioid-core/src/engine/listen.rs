@@ -198,6 +198,9 @@ pub struct ListenEngine {
     settings: Arc<Shared<ListenSettings>>,
     /// `listen.robust` as it was when this session was created.
     robust: bool,
+    /// Confidence of a repeat the guard suppressed, and when: the votes behind it are dropped (see
+    /// `on_match`), but the song is still playing, so the bar fades out instead of falling to zero.
+    held_confidence: Option<(f32, i64)>,
     tx: Sender<ListenMsg>,
     names: Arc<HashMap<i64, String>>,
     index: Arc<dyn PostingSource>,
@@ -256,6 +259,7 @@ impl ListenEngine {
         let matcher = Matcher::new(index.clone(), s.tuning().0, s.window_frames());
         Ok(Self {
             robust: s.robust,
+            held_confidence: None,
             settings,
             tx,
             names,
@@ -329,6 +333,16 @@ impl ListenEngine {
         }
     }
 
+    /// The matcher's confidence, or the fading confidence of a suppressed repeat if that is higher.
+    fn confidence_at(&self, now_ms: i64) -> f32 {
+        let held = self.held_confidence.map_or(0.0, |(value, at_ms)| {
+            let fade = 1.0
+                - (now_ms - at_ms).max(0) as f32 / (self.live().effective_window_s() * 1000) as f32;
+            value * fade.max(0.0)
+        });
+        self.matcher.confidence().max(held)
+    }
+
     /// Diagnostics of the last matcher evaluation (CLI calibration, logs).
     pub fn last_eval(&self) -> crate::matcher::EvalInfo {
         self.matcher.last_info()
@@ -361,7 +375,7 @@ impl ListenEngine {
             pause_left_ms: (self.phase == Phase::Cooldown)
                 .then(|| (self.cooldown_until_ms - self.last_now_ms).max(0)),
             level_db: self.level_db,
-            confidence: self.matcher.confidence(),
+            confidence: self.confidence_at(self.last_now_ms),
             now_playing: self.now_playing.clone(),
             degraded: self.degraded_codes(),
             index_tracks: self.index.slot_count() as u32,
@@ -486,6 +500,7 @@ impl ListenEngine {
             self.index = index.clone();
             self.names = names;
             self.matcher.set_index(index);
+            self.held_confidence = None;
         }
     }
 
@@ -493,6 +508,7 @@ impl ListenEngine {
     fn reset_pipeline(&mut self) {
         self.fp.reset();
         self.matcher.reset();
+        self.held_confidence = None;
         self.listened_samples = 0;
         self.eval_acc = 0;
         self.level_sumsq = 0.0;
@@ -525,6 +541,7 @@ impl ListenEngine {
             // would otherwise fill with votes for this track, and the next one would have to
             // outvote all of them.
             if s.robust {
+                self.held_confidence = Some((self.confidence_at(now_ms), now_ms));
                 self.matcher.reset();
             }
             return Directive::None;
@@ -1061,6 +1078,44 @@ mod tests {
             robust <= normal + 2_500,
             "second song announced after {robust} ms robust, {normal} ms normally"
         );
+    }
+
+    #[test]
+    fn robust_confidence_does_not_collapse_while_the_same_song_keeps_playing() {
+        // A repeat the guard suppresses empties the votes of a robust session. The bar the person
+        // watches must not fall back to zero for a song that is still playing.
+        let (mut h, sig) = harness(None, robust());
+        let song = clip(&sig[0], 0.0, 40.0).to_vec();
+        let mut strong = false;
+        let mut dips = Vec::new();
+        for (sec, chunk) in song.chunks(MIC_RATE as usize).enumerate() {
+            h.feed(chunk);
+            let snap = h.engine.snapshot();
+            if snap.phase != Phase::Listening {
+                strong = false; // a pause starts the bar from zero, as always
+            } else if snap.confidence >= 0.5 {
+                strong = true;
+            } else if strong {
+                dips.push((sec, snap.confidence));
+            }
+        }
+        assert!(
+            dips.is_empty(),
+            "confidence fell after a strong match: {dips:?}"
+        );
+    }
+
+    #[test]
+    fn robust_confidence_fades_out_once_the_music_stops() {
+        let (mut h, sig) = harness(None, robust());
+        h.feed(clip(&sig[0], 0.0, 28.0));
+        assert!(
+            h.engine.snapshot().confidence > 0.0,
+            "the song was never matched"
+        );
+        h.feed(&vec![0.0; 25 * MIC_RATE as usize]);
+        let snap = h.engine.snapshot();
+        assert_eq!((snap.phase, snap.confidence), (Phase::Listening, 0.0));
     }
 
     #[test]
