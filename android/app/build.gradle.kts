@@ -9,7 +9,7 @@ plugins {
 
 // Base version. CI can replace it for one build with AUDIOID_VERSION (workflow input `version`).
 // tools/resolve-version.sh reads this line, so keep the format `val appVersionName = "x.y.z"`.
-val appVersionName = "1.0.2"
+val appVersionName = "1.0.4"
 
 android {
     namespace = "com.audioid.app"
