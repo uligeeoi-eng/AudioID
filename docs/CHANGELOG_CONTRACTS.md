@@ -13,3 +13,5 @@ No contract change. Where 02 deviates from 00 the deviation is softer than the c
 ## Integration (2026-12-07)
 No contract change. Clarification only: for `backup.*_to_fd`, `pack.*_to_fd`, `pack.import_from_fd`, `logs.export_to_fd` the caller (Kotlin) keeps ownership of `fd` and closes it after the reply; Rust works on a duplicate (DECISIONS_LOG I-02).
 
+## Robust listening (2026-12-16)
+Additive: a new boolean setting `listen.robust` (default `false`, 00 §7.4). While it is on, `ListenState.window_ms` is at least 20000. No command, event or shape changed, so `PROTOCOL_VERSION` stays as it is, like for `listen.threads` and `listen.custom.*` (DECISIONS_LOG I-48).

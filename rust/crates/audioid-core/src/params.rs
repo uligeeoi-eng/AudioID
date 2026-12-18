@@ -31,6 +31,14 @@ pub const ZONE_DT_MIN: u32 = 3;
 pub const ZONE_DT_MAX: u32 = 63;
 pub const ZONE_DF: i32 = 100;
 pub const FAN_OUT_DB: usize = 3;
+/// Microphone queries of a robust session (`listen.robust`). Library fingerprints never use these,
+/// so they are not part of `ALGO_VERSION` (DECISIONS_LOG I-48).
+pub const ROBUST_PEAK_NB_F: usize = 10;
+pub const ROBUST_PEAK_NB_T: usize = 8;
+/// Same as `PEAK_FLOOR_DB`: a lower floor changed nothing on the grid in `robust_grid.json`.
+pub const ROBUST_PEAK_FLOOR_DB: f32 = 8.0;
+pub const ROBUST_FAN_OUT_QUERY: usize = 12;
+pub const ROBUST_FAN_OUT_EARLY: usize = 5;
 pub const FAN_OUT_QUERY: usize = 6;
 /// Query only: targets inside this short zone are looked up early, ≈ 0.84 s after the anchor
 /// instead of ≈ 1.74 s. Database fingerprints do not use it.

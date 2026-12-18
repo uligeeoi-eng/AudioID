@@ -75,6 +75,9 @@ enum Cmd {
     Bench {
         #[arg(long)]
         lib: PathBuf,
+        /// Measure listening with `listen.robust` on
+        #[arg(long)]
+        robust: bool,
     },
     /// Cost of one matcher evaluation by library size and evaluation interval
     BenchEval {
@@ -146,7 +149,7 @@ fn main() -> Result<()> {
             sim,
             negatives,
         } => sim::eval_fp(&lib, &negatives, &sim),
-        Cmd::Bench { lib } => misc::bench(&lib),
+        Cmd::Bench { lib, robust } => misc::bench(&lib, robust),
         Cmd::BenchEval { lib } => misc::bench_eval(&lib),
         Cmd::Index {
             cmd: IndexCmd::Build { lib },

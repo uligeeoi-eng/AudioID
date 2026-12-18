@@ -55,7 +55,7 @@ class FakeCoreApi(
 
     private val settingsDefaults = linkedMapOf<String, Any>(
         "listen.window_s" to 10, "listen.pause_s" to 5, "listen.sensitivity" to "balanced", "listen.repeat_guard" to true,
-        "listen.repeat_min_gap_s" to 15, "listen.energy_gate" to true, "listen.auto_stop_min" to 0,
+        "listen.repeat_min_gap_s" to 15, "listen.energy_gate" to true, "listen.robust" to false, "listen.auto_stop_min" to 0,
         "memory.limit_mb" to 0, "listen.index_ram_mb" to 0, "listen.threads" to 1, "listen.custom.eval_ms" to 500,
         "listen.custom.min_votes" to 14, "listen.custom.ratio_x10" to 25, "listen.custom.min_span_ms" to 3000, "listen.custom.min_buckets" to 3,
         "listen.custom.confirmations" to 2, "compile.concurrency" to 1, "compile.only_charging" to false, "compile.auto_dup_scan" to true,
@@ -224,10 +224,19 @@ class FakeCoreApi(
     private var lNow: JSONObject? = null
     private var lJob: Job? = null
 
+    /** `listen.robust` as it was when the session started, like the core: changing it later waits for the next start. */
+    private var lRobust = false
+
+    private fun windowS(): Int {
+        val stored = settings["listen.window_s"] as Int
+        val robust = if (lState == "idle") settings["listen.robust"] == true else lRobust
+        return if (robust) maxOf(stored, 20) else stored
+    }
+
     private fun listenJson(): JSONObject {
         val deg = JSONArray(scenario.warnings.filter { it == "W_MIC_SILENCED" || it == "W_MIC_CLIPPING" || it == "W_THERMAL" })
         return JSONObject().put("state", lState).put("since_ms", lSince)
-            .put("window_ms", (settings["listen.window_s"] as Int) * 1000L).put("listened_ms", lListened)
+            .put("window_ms", windowS() * 1000L).put("listened_ms", lListened)
             .put("pause_left_ms", lPauseLeft ?: JSONObject.NULL).put("level_db", JSONObject.NULL).put("confidence", lConfidence.toDouble())
             .put("now_playing", lNow ?: JSONObject.NULL).put("degraded", if (lState == "listening") deg else JSONArray())
             .put("index", JSONObject().put("tracks", tracks.values.count { it.status == "compiled" }).put("entries", 0))
@@ -573,6 +582,7 @@ class FakeCoreApi(
             if (!recordAudio) return err("E_PERMISSION")
             if (tracks.values.none { it.status == "compiled" }) return err("E_INDEX_EMPTY")
             if (lState != "idle") return ok(listenJson())
+            lRobust = settings["listen.robust"] == true
             lState = "preparing"; lSince = now(); lListened = 0; lConfidence = 0f; lPauseLeft = null; lNow = null; interruptedListen = false
         }
         publishListen()

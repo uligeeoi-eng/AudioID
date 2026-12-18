@@ -29,6 +29,8 @@ use crate::util::Shared;
 /// `|x| >= 0.99` of full scale counts as clipped.
 const CLIP_LEVEL: u16 = 32_440;
 const WATCHDOG_MS: i64 = 3_000;
+/// Shortest voting window of a robust session: weak evidence needs longer to add up.
+const ROBUST_MIN_WINDOW_S: u32 = 20;
 const SILENCE_SAMPLES: u64 = 2 * MIC_RATE as u64;
 /// `listen.level` is emitted at most 5 times per second of audio.
 const LEVEL_SAMPLES: u64 = (MIC_RATE / 5) as u64;
@@ -85,6 +87,8 @@ pub struct ListenSettings {
     /// Takes effect at the next session start only.
     pub energy_gate: bool,
     pub auto_stop_min: u32,
+    /// «Складні умови»: noise, quiet or far music. Takes effect at the next session start only.
+    pub robust: bool,
 }
 
 impl Default for ListenSettings {
@@ -99,6 +103,7 @@ impl Default for ListenSettings {
             repeat_min_gap_s: 15,
             energy_gate: true,
             auto_stop_min: 0,
+            robust: false,
         }
     }
 }
@@ -128,9 +133,18 @@ impl ListenSettings {
         }
     }
 
+    /// The window a session with these settings uses, in seconds.
+    pub fn effective_window_s(&self) -> u32 {
+        if self.robust {
+            self.window_s.max(ROBUST_MIN_WINDOW_S)
+        } else {
+            self.window_s
+        }
+    }
+
     /// Length of the voting window in query frames.
     pub fn window_frames(&self) -> u32 {
-        (self.window_s as u64 * SR_FP as u64 / HOP as u64) as u32
+        (self.effective_window_s() as u64 * SR_FP as u64 / HOP as u64) as u32
     }
 }
 
@@ -182,6 +196,11 @@ pub enum ListenMsg {
 
 pub struct ListenEngine {
     settings: Arc<Shared<ListenSettings>>,
+    /// `listen.robust` as it was when this session was created.
+    robust: bool,
+    /// Confidence of a repeat the guard suppressed, and when: the votes behind it are dropped (see
+    /// `on_match`), but the song is still playing, so the bar fades out instead of falling to zero.
+    held_confidence: Option<(f32, i64)>,
     tx: Sender<ListenMsg>,
     names: Arc<HashMap<i64, String>>,
     index: Arc<dyn PostingSource>,
@@ -233,10 +252,14 @@ impl ListenEngine {
         let fp = Fingerprinter::new(FpConfig {
             src_rate: MIC_RATE,
             mode: FpMode::Query,
-            energy_gate: s.energy_gate,
+            // Quiet music is the point of a robust session, so nothing is skipped as silence.
+            energy_gate: s.energy_gate && !s.robust,
+            robust: s.robust,
         })?;
         let matcher = Matcher::new(index.clone(), s.tuning().0, s.window_frames());
         Ok(Self {
+            robust: s.robust,
+            held_confidence: None,
             settings,
             tx,
             names,
@@ -302,6 +325,24 @@ impl ListenEngine {
         self.phase
     }
 
+    /// The live settings, except for what stays fixed for the whole session.
+    fn live(&self) -> ListenSettings {
+        ListenSettings {
+            robust: self.robust,
+            ..(*self.settings.get()).clone()
+        }
+    }
+
+    /// The matcher's confidence, or the fading confidence of a suppressed repeat if that is higher.
+    fn confidence_at(&self, now_ms: i64) -> f32 {
+        let held = self.held_confidence.map_or(0.0, |(value, at_ms)| {
+            let fade = 1.0
+                - (now_ms - at_ms).max(0) as f32 / (self.live().effective_window_s() * 1000) as f32;
+            value * fade.max(0.0)
+        });
+        self.matcher.confidence().max(held)
+    }
+
     /// Diagnostics of the last matcher evaluation (CLI calibration, logs).
     pub fn last_eval(&self) -> crate::matcher::EvalInfo {
         self.matcher.last_info()
@@ -327,15 +368,14 @@ impl ListenEngine {
     }
 
     pub fn snapshot(&self) -> ListenSnapshot {
-        let s = self.settings.get();
         ListenSnapshot {
             phase: self.phase,
-            window_ms: s.window_s * 1000,
+            window_ms: self.live().effective_window_s() * 1000,
             listened_ms: self.listened_ms(),
             pause_left_ms: (self.phase == Phase::Cooldown)
                 .then(|| (self.cooldown_until_ms - self.last_now_ms).max(0)),
             level_db: self.level_db,
-            confidence: self.matcher.confidence(),
+            confidence: self.confidence_at(self.last_now_ms),
             now_playing: self.now_playing.clone(),
             degraded: self.degraded_codes(),
             index_tracks: self.index.slot_count() as u32,
@@ -361,7 +401,7 @@ impl ListenEngine {
             self.watchdog = false;
             self.refresh_degraded();
         }
-        let settings = self.settings.get();
+        let settings = self.live();
 
         self.f32buf.clear();
         self.f32buf.extend(pcm.iter().map(|&s| s as f32 / 32768.0));
@@ -460,6 +500,7 @@ impl ListenEngine {
             self.index = index.clone();
             self.names = names;
             self.matcher.set_index(index);
+            self.held_confidence = None;
         }
     }
 
@@ -467,6 +508,7 @@ impl ListenEngine {
     fn reset_pipeline(&mut self) {
         self.fp.reset();
         self.matcher.reset();
+        self.held_confidence = None;
         self.listened_samples = 0;
         self.eval_acc = 0;
         self.level_sumsq = 0.0;
@@ -495,7 +537,14 @@ impl ListenEngine {
             Verdict::Fire
         };
         if verdict == Verdict::Suppress {
-            return Directive::None; // same playback: only now_playing is refreshed
+            // Same playback: only now_playing is refreshed. The long window of a robust session
+            // would otherwise fill with votes for this track, and the next one would have to
+            // outvote all of them.
+            if s.robust {
+                self.held_confidence = Some((self.confidence_at(now_ms), now_ms));
+                self.matcher.reset();
+            }
+            return Directive::None;
         }
 
         let _ = self.tx.send(ListenMsg::Match(MatchAccepted {
@@ -920,6 +969,184 @@ mod tests {
         assert_eq!(h.engine.fail("E_MIC_UNAVAILABLE"), Directive::Stop);
         assert_eq!(h.engine.snapshot().error_code, Some("E_MIC_UNAVAILABLE"));
         assert_eq!(h.engine.phase(), Phase::Error);
+    }
+
+    // `listen.robust` («Складні умови»). It is read once, when the session starts.
+
+    fn robust() -> ListenSettings {
+        ListenSettings {
+            robust: true,
+            ..ListenSettings::default()
+        }
+    }
+
+    #[test]
+    fn robust_listening_uses_a_window_of_at_least_20_s() {
+        let window_ms = |s: ListenSettings| harness(None, s).0.engine.snapshot().window_ms;
+        assert_eq!(window_ms(ListenSettings::default()), 10_000);
+        assert_eq!(window_ms(robust()), 20_000);
+        let long = ListenSettings {
+            window_s: 35,
+            ..robust()
+        };
+        assert_eq!(window_ms(long), 35_000);
+    }
+
+    #[test]
+    fn robust_is_fixed_when_listening_starts() {
+        let (h, _) = harness(None, ListenSettings::default());
+        h.settings.set(robust());
+        assert_eq!(h.engine.snapshot().window_ms, 10_000);
+        let (h, _) = harness(None, robust());
+        h.settings.set(ListenSettings::default());
+        assert_eq!(h.engine.snapshot().window_ms, 20_000);
+    }
+
+    #[test]
+    fn robust_listening_joins_evidence_from_both_sides_of_a_long_interruption() {
+        // 4 s of the track, 10 s of something else, 5 s of the track again. Only a window that
+        // still holds the first part can see the 8 s span these thresholds ask for.
+        let recognised = |robust: bool| {
+            let mut s = ListenSettings {
+                robust,
+                sensitivity: Sensitivity::Custom,
+                ..ListenSettings::default()
+            };
+            s.custom.preset.min_span_ms = 8000;
+            let (mut h, sig) = harness(None, s);
+            let mut x = clip(&sig[1], 5.0, 9.0).to_vec();
+            x.extend(mic_signal(999, 10.0));
+            x.extend_from_slice(clip(&sig[1], 19.0, 24.0));
+            h.feed_until_directive(&x);
+            h.matches().first().map(|m| m.track_id)
+        };
+        assert_eq!(recognised(false), None);
+        assert_eq!(recognised(true), Some(2));
+    }
+
+    #[test]
+    fn robust_listening_does_not_skip_quiet_music_as_silence() {
+        let recognised = |robust: bool| {
+            let s = ListenSettings {
+                robust,
+                ..ListenSettings::default()
+            };
+            assert!(s.energy_gate, "the user's own setting stays on");
+            let (mut h, sig) = harness(None, s);
+            let quiet: Vec<f32> = clip(&sig[1], 5.0, 35.0)
+                .iter()
+                .map(|v| v * 0.0012)
+                .collect();
+            h.feed_until_directive(&quiet);
+            h.matches().first().map(|m| m.track_id)
+        };
+        assert_eq!(recognised(false), None);
+        assert_eq!(recognised(true), Some(2));
+    }
+
+    #[test]
+    fn robust_listening_fingerprints_the_microphone_more_densely() {
+        let peaks = |robust: bool| {
+            let s = ListenSettings {
+                robust,
+                ..ListenSettings::default()
+            };
+            let (mut h, _) = harness(None, s);
+            h.feed(&mic_signal(555, 6.0)); // not in the library: nothing resets the pipeline
+            h.engine.fp.stats().peaks
+        };
+        let (normal, robust) = (peaks(false), peaks(true));
+        assert!(robust > normal, "{normal} peaks normally, {robust} robust");
+    }
+
+    #[test]
+    fn robust_listening_is_not_held_back_by_the_previous_song() {
+        // The first song plays long enough to be matched again and again (and suppressed by the
+        // repeat guard), then the second one starts. Votes for the first must not fill the window.
+        let waited_ms = |s: ListenSettings| {
+            let (mut h, sig) = harness(None, s);
+            let mut x = clip(&sig[0], 0.0, 38.0).to_vec();
+            x.extend_from_slice(clip(&sig[1], 5.0, 35.0));
+            h.feed(&x);
+            let hits = h.matches();
+            let next = hits.iter().find(|m| m.track_id == 2);
+            next.expect("the second song was never announced").now_ms - (1_000 + 38_000)
+        };
+        let normal = waited_ms(ListenSettings::default());
+        let robust = waited_ms(robust());
+        assert!(
+            robust <= normal + 2_500,
+            "second song announced after {robust} ms robust, {normal} ms normally"
+        );
+    }
+
+    #[test]
+    fn robust_confidence_does_not_collapse_while_the_same_song_keeps_playing() {
+        // A repeat the guard suppresses empties the votes of a robust session. The bar the person
+        // watches must not fall back to zero for a song that is still playing.
+        let (mut h, sig) = harness(None, robust());
+        let song = clip(&sig[0], 0.0, 40.0).to_vec();
+        let mut strong = false;
+        let mut dips = Vec::new();
+        for (sec, chunk) in song.chunks(MIC_RATE as usize).enumerate() {
+            h.feed(chunk);
+            let snap = h.engine.snapshot();
+            if snap.phase != Phase::Listening {
+                strong = false; // a pause starts the bar from zero, as always
+            } else if snap.confidence >= 0.5 {
+                strong = true;
+            } else if strong {
+                dips.push((sec, snap.confidence));
+            }
+        }
+        assert!(
+            dips.is_empty(),
+            "confidence fell after a strong match: {dips:?}"
+        );
+    }
+
+    #[test]
+    fn robust_confidence_fades_out_once_the_music_stops() {
+        let (mut h, sig) = harness(None, robust());
+        h.feed(clip(&sig[0], 0.0, 28.0));
+        assert!(
+            h.engine.snapshot().confidence > 0.0,
+            "the song was never matched"
+        );
+        h.feed(&vec![0.0; 25 * MIC_RATE as usize]);
+        let snap = h.engine.snapshot();
+        assert_eq!((snap.phase, snap.confidence), (Phase::Listening, 0.0));
+    }
+
+    #[test]
+    fn a_settings_change_during_a_session_does_not_switch_robust_mode() {
+        // `listen.robust` is latched when the session is created. Flipping it while the session
+        // runs must change neither how a repeated match is handled nor the window.
+        let waited_ms = |start: ListenSettings, then: ListenSettings| {
+            let (mut h, sig) = harness(None, start);
+            h.settings.set(then);
+            let mut x = clip(&sig[0], 0.0, 38.0).to_vec();
+            x.extend_from_slice(clip(&sig[1], 5.0, 35.0));
+            h.feed(&x);
+            let window_ms = h.engine.snapshot().window_ms;
+            let next = h.matches().into_iter().find(|m| m.track_id == 2);
+            let at = next.expect("the second song was never announced").now_ms;
+            (at - (1_000 + 38_000), window_ms)
+        };
+        let normal = ListenSettings::default();
+        let (steady_normal, window_normal) = waited_ms(normal.clone(), normal.clone());
+        let (steady_robust, window_robust) = waited_ms(robust(), robust());
+        let (to_normal, window_to_normal) = waited_ms(robust(), normal.clone());
+        let (to_robust, window_to_robust) = waited_ms(normal.clone(), robust());
+        assert_eq!(
+            (to_normal, window_to_normal),
+            (steady_robust, window_robust)
+        );
+        assert_eq!(
+            (to_robust, window_to_robust),
+            (steady_normal, window_normal)
+        );
+        assert_ne!(steady_robust, steady_normal);
     }
 
     #[test]

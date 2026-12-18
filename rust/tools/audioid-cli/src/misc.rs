@@ -110,7 +110,7 @@ fn pct(sorted: &[f64], p: f64) -> f64 {
 }
 
 /// Performance numbers against the budgets of 00 §14 / 02 §19 (run it on a device build too).
-pub fn bench(lib_root: &Path) -> Result<()> {
+pub fn bench(lib_root: &Path, robust: bool) -> Result<()> {
     let lib = Lib::open(lib_root)?;
     let tracks: Vec<_> = lib
         .tracks()?
@@ -128,6 +128,7 @@ pub fn bench(lib_root: &Path) -> Result<()> {
         src_rate: audio.rate,
         mode: FpMode::Db,
         energy_gate: true,
+        robust: false,
     })?;
     let t0 = Instant::now();
     let mut hashes = Vec::new();
@@ -162,6 +163,7 @@ pub fn bench(lib_root: &Path) -> Result<()> {
         names,
         ListenSettings {
             pause_s: 0,
+            robust,
             ..ListenSettings::default()
         },
     )?;
@@ -213,6 +215,7 @@ pub fn bench_eval(lib_root: &Path) -> Result<()> {
                 src_rate: MIC_RATE,
                 mode: FpMode::Query,
                 energy_gate: true,
+                robust: false,
             })?;
             let mut m = Matcher::new(index.clone(), preset(Sensitivity::Balanced), window);
             m.set_threads(threads);

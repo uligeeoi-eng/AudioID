@@ -1,6 +1,6 @@
 //! `Fingerprinter` — the one pipeline used for DB tracks and for microphone queries (02 §3).
 //! `Db` and `Query` differ only in the input rate, the pairing fan-out, the early pairing pass
-//! (`Query` only) and the energy gate.
+//! (`Query` only) and the energy gate. A robust `Query` additionally picks denser peaks.
 
 pub mod blob;
 
@@ -9,7 +9,10 @@ use crate::dsp::pairing::Pairer;
 use crate::dsp::peaks::PeakDetector;
 use crate::dsp::{Hash, Peak};
 use crate::error::Result;
-use crate::params::{FAN_OUT_DB, FAN_OUT_EARLY, FAN_OUT_QUERY, ZONE_DT_EARLY};
+use crate::params::{
+    FAN_OUT_DB, FAN_OUT_EARLY, FAN_OUT_QUERY, ROBUST_FAN_OUT_EARLY, ROBUST_FAN_OUT_QUERY,
+    ROBUST_PEAK_FLOOR_DB, ROBUST_PEAK_NB_F, ROBUST_PEAK_NB_T, ZONE_DT_EARLY,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FpMode {
@@ -23,6 +26,8 @@ pub struct FpConfig {
     pub mode: FpMode,
     /// Used in `Query` mode only (`listen.energy_gate`); `Db` mode always gates.
     pub energy_gate: bool,
+    /// Used in `Query` mode only (`listen.robust`): more peaks and more pairs per anchor.
+    pub robust: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -44,17 +49,24 @@ pub struct Fingerprinter {
 
 impl Fingerprinter {
     pub fn new(cfg: FpConfig) -> Result<Self> {
-        let (gate, fan_out) = match cfg.mode {
-            FpMode::Db => (true, FAN_OUT_DB),
-            FpMode::Query => (cfg.energy_gate, FAN_OUT_QUERY),
-        };
-        let pairer = match cfg.mode {
-            FpMode::Db => Pairer::new(fan_out),
-            FpMode::Query => Pairer::new(fan_out).with_early_pass(ZONE_DT_EARLY, FAN_OUT_EARLY),
+        let (gate, detector, pairer) = match cfg.mode {
+            FpMode::Db => (true, PeakDetector::new(), Pairer::new(FAN_OUT_DB)),
+            FpMode::Query if cfg.robust => (
+                cfg.energy_gate,
+                PeakDetector::with_params(ROBUST_PEAK_NB_F, ROBUST_PEAK_NB_T, ROBUST_PEAK_FLOOR_DB),
+                // The pairer's lag is sized for `PEAK_NB_T`, which covers a smaller neighbourhood.
+                Pairer::new(ROBUST_FAN_OUT_QUERY)
+                    .with_early_pass(ZONE_DT_EARLY, ROBUST_FAN_OUT_EARLY),
+            ),
+            FpMode::Query => (
+                cfg.energy_gate,
+                PeakDetector::new(),
+                Pairer::new(FAN_OUT_QUERY).with_early_pass(ZONE_DT_EARLY, FAN_OUT_EARLY),
+            ),
         };
         Ok(Self {
             frontend: Frontend::new(cfg.src_rate, gate)?,
-            detector: PeakDetector::new(),
+            detector,
             pairer,
             scratch: Vec::new(),
             peaks_total: 0,
@@ -148,6 +160,7 @@ mod tests {
             src_rate: rate,
             mode: FpMode::Db,
             energy_gate: true,
+            robust: false,
         }
     }
 
@@ -227,6 +240,44 @@ mod tests {
         assert_eq!(a, b);
     }
 
+    fn hashes_of(mode: FpMode, robust: bool, x: &[f32]) -> Vec<Hash> {
+        let mut fp = Fingerprinter::new(FpConfig {
+            src_rate: 44_100,
+            mode,
+            energy_gate: true,
+            robust,
+        })
+        .unwrap();
+        let mut out = Vec::new();
+        for c in x.chunks(4410) {
+            fp.push(c, &mut out);
+        }
+        fp.finish(&mut out);
+        out
+    }
+
+    #[test]
+    fn robust_queries_are_denser() {
+        let x = synth_track(9, 20.0, 44_100);
+        let normal = hashes_of(FpMode::Query, false, &x);
+        let robust = hashes_of(FpMode::Query, true, &x);
+        assert!(
+            robust.len() > normal.len() * 3 / 2,
+            "{} hashes normally, {} robust",
+            normal.len(),
+            robust.len()
+        );
+    }
+
+    #[test]
+    fn robust_never_changes_library_fingerprints() {
+        let x = synth_track(9, 20.0, 44_100);
+        assert_eq!(
+            hashes_of(FpMode::Db, true, &x),
+            hashes_of(FpMode::Db, false, &x)
+        );
+    }
+
     #[test]
     fn query_mode_is_denser_than_db_mode() {
         let x = synth_track(8, 20.0, 44_100);
@@ -235,6 +286,7 @@ mod tests {
             src_rate: 44_100,
             mode: FpMode::Query,
             energy_gate: true,
+            robust: false,
         })
         .unwrap();
         let mut out = Vec::new();

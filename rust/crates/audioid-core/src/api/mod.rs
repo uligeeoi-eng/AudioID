@@ -329,6 +329,19 @@ mod tests {
     }
 
     #[test]
+    fn idle_listen_state_shows_the_window_the_next_session_will_use() {
+        let e = TestEngine::new();
+        let window =
+            |e: &TestEngine| e.call("listen.state", json!({})).unwrap()["window_ms"].clone();
+        assert_eq!(window(&e), 10_000);
+        let set = |patch: Value| e.call("settings.set", json!({ "patch": patch })).unwrap();
+        set(json!({ "listen.robust": true }));
+        assert_eq!(window(&e), 20_000);
+        set(json!({ "listen.window_s": 45 }));
+        assert_eq!(window(&e), 45_000);
+    }
+
+    #[test]
     fn response_shapes_match_the_types_of_00() {
         let e = TestEngine::new();
         let snap = e.call("app.snapshot", json!({})).unwrap();

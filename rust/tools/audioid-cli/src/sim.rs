@@ -43,6 +43,9 @@ pub struct SimFlags {
     /// Voting threads (1..=4)
     #[arg(long, default_value_t = 1)]
     pub threads: u32,
+    /// `listen.robust`: noise, quiet or far music
+    #[arg(long)]
+    pub robust: bool,
 }
 
 impl SimFlags {
@@ -56,6 +59,7 @@ impl SimFlags {
             sensitivity,
             threads: self.threads,
             repeat_guard: !self.no_guard,
+            robust: self.robust,
             ..ListenSettings::default()
         };
         if let Some(eval_ms) = self.eval_ms {
@@ -431,4 +435,26 @@ pub fn eval_fp(lib_root: &Path, negatives: &[PathBuf], flags: &SimFlags) -> Resu
         false_matches as f64 / hours.max(1e-9)
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct Args {
+        #[command(flatten)]
+        sim: SimFlags,
+    }
+
+    #[test]
+    fn the_robust_flag_reaches_the_engine_settings() {
+        let robust = |args: &[&str]| {
+            let parsed = Args::try_parse_from(args).map_err(|e| e.to_string());
+            parsed.unwrap().sim.settings().unwrap().robust
+        };
+        assert!(!robust(&["eval"]));
+        assert!(robust(&["eval", "--robust"]));
+    }
 }

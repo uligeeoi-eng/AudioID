@@ -17,6 +17,7 @@ fn fingerprint(x: &[f32], mode: FpMode) -> (Vec<Hash>, u32) {
         src_rate: MIC_RATE,
         mode,
         energy_gate: true,
+        robust: false,
     })
     .unwrap();
     let mut out = Vec::new();
