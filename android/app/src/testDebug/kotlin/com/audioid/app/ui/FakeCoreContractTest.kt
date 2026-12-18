@@ -95,6 +95,19 @@ class FakeCoreContractTest {
         scope.cancel()
     }
 
+    @Test fun robustIsFixedWhenListeningStarts() = runTest {
+        val a = api()
+        a.ok("listen.start")
+        a.ok("settings.set", jsonOf("patch" to jsonOf("listen.robust" to true)))
+        assertEquals(10_000L, a.ok("listen.state").getLong("window_ms"))
+        val b = api()
+        b.ok("settings.set", jsonOf("patch" to jsonOf("listen.robust" to true)))
+        b.ok("listen.start")
+        b.ok("settings.set", jsonOf("patch" to jsonOf("listen.robust" to false)))
+        assertEquals(20_000L, b.ok("listen.state").getLong("window_ms"))
+        scope.cancel()
+    }
+
     @Test fun packRules() = runTest {
         val a = api()
         assertEquals("E_BAD_REQUEST", a.err("pack.export", jsonOf("collection_id" to 1, "selection" to jsonOf("ids" to JSONArray()))))

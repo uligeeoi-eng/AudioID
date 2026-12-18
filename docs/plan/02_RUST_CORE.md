@@ -67,6 +67,8 @@ pub const MAX_TRACK_S: f32 = 6.0 * 3600.0; pub const MIN_TRACK_S: f32 = 5.0;
 pub const MAX_POSTINGS: usize = 512;      // хеші з більшою кількістю входжень ігноруються ("стоп-лист")
 pub const MAX_SLOTS: usize = 65_535;
 pub const ZONE_DT_EARLY: u32 = 24; pub const FAN_OUT_EARLY: usize = 3;   // лише Query, §5.1
+pub const ROBUST_PEAK_NB_F: usize = 10;   pub const ROBUST_PEAK_NB_T: usize = 8;    // `listen.robust`: щільніші піки запиту
+pub const ROBUST_PEAK_FLOOR_DB: f32 = 8.0; pub const ROBUST_FAN_OUT_QUERY: usize = 12; pub const ROBUST_FAN_OUT_EARLY: usize = 5;  // лише Query; бібліотеку не чіпають, `ALGO_VERSION` не змінюють (DECISIONS_LOG I-48)
 pub const fn eval_interval_ms(s) -> u32;  // strict 1000, balanced/sensitive 500; custom — з `Custom::eval_ms` (23…2000)
 pub const EVAL_MS_MIN: u32 = 23; pub const EVAL_MS_MAX: u32 = 2000;   // один кадр відбитка; частіше оцінювати марно
 pub const MIN_LISTEN_MS: u32 = 3000;
@@ -87,12 +89,12 @@ pub const MIN_LISTEN_MS: u32 = 3000;
 3. **DC-block** уже на 11025 Гц: `y[n] = x[n] − x[n−1] + 0.995·y[n−1]`.
 4. **STFT:** вікно Hann (periodic) 1024, крок 256; кадр `k` покриває семпли `[k·256, k·256+1024)`; без падінгу на початку; хвіст — при `finish()` доповнюється нулями до повного кадру. `P = re² + im²`, `L = 10·log10(P + 1e-10)` для бінів `0..511`.
 5. **Вибілення:** `W[k][f] = L[k][f] − mean(L[k][f−20 .. f+20])` (межі — з наявних бінів; середнє через префіксні суми). Прибирає нахил АЧХ мікрофона/кімнати й залежність від гучності (лог-область).
-6. **Гейт:** RMS кадру в часовій області (після DC-block) `< GATE_DBFS` → кадр "тихий": `W = −∞` (піків не дає), `stats.silent_frames += 1`. У режимі `Db` гейт **завжди увімкнений**; у режимі `Query` — за `listen.energy_gate`.
+6. **Гейт:** RMS кадру в часовій області (після DC-block) `< GATE_DBFS` → кадр "тихий": `W = −∞` (піків не дає), `stats.silent_frames += 1`. У режимі `Db` гейт **завжди увімкнений**; у режимі `Query` — за `listen.energy_gate`, а в сесії з `listen.robust` вимкнений завжди.
 
 API:
 ```rust
 pub enum FpMode { Db, Query }
-pub struct FpConfig { pub src_rate: u32, pub mode: FpMode, pub energy_gate: bool }
+pub struct FpConfig { pub src_rate: u32, pub mode: FpMode, pub energy_gate: bool, pub robust: bool }  // robust — лише Query
 pub struct Fingerprinter { /* frontend + peaks + pairing */ }
 impl Fingerprinter {
     pub fn new(cfg: FpConfig) -> Result<Self, ApiError>;
@@ -237,7 +239,7 @@ accept_candidate = V1 ≥ min_votes && V1 ≥ ratio·max(V2,3) && span_ms ≥ mi
 - **`listen.start`:** (1) стан ≠ `idle` → `E_BUSY`; (2) індекс: файл `index-<rev>.aiix` з `rev == library_rev` → mmap-завантаження, інакше збірка (§7.3) з `index.progress`; придатних треків 0 → `E_INDEX_EMPTY`; (3) створити `ListenEngine` зі знімком налаштувань, стан `listening`, `meta.listen_desired='1'`; повернути `ListenState`.
 - **`listen.stop`:** **ідемпотентна** (у `idle` повертає `ListenState{idle}`); зупинити двигун, `meta.listen_desired='0'`, стан `idle`, відпустити `Arc` індексу. Директива `Stop` (авто-стоп) і фатальна помилка (`listen.state{error}` + `Stop`) теж скидають `listen_desired='0'`.
 - **Годинник:** єдине джерело часу — `now_ms` від Kotlin (`elapsedRealtime`); `Instant::now()` у двигуні **не використовується**. Тому `start()` часу не приймає: початок сесії й `last_tick` фіксуються при першому `push`/`tick`.
-- **Налаштування на льоту:** двигун читає живий знімок `Arc<Settings>`, який оновлює `settings.set`. З наступної оцінки/паузи діють `listen.window_s`, `listen.pause_s`, `listen.sensitivity`, `listen.repeat_guard`, `listen.repeat_min_gap_s`, `listen.auto_stop_min`; `listen.energy_gate` — з наступного старту сесії.
+- **Налаштування на льоту:** двигун читає живий знімок `Arc<Settings>`, який оновлює `settings.set`. З наступної оцінки/паузи діють `listen.window_s`, `listen.pause_s`, `listen.sensitivity`, `listen.repeat_guard`, `listen.repeat_min_gap_s`, `listen.auto_stop_min`; `listen.energy_gate` і `listen.robust` — з наступного старту сесії (двигун запам'ятовує `robust` при створенні; вікно сесії `max(window_s, 20)`).
 
 ### 9.1 Інтерфейс (детермінований, годинник інжектується)
 ```rust

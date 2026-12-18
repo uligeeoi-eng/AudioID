@@ -224,9 +224,13 @@ class FakeCoreApi(
     private var lNow: JSONObject? = null
     private var lJob: Job? = null
 
+    /** `listen.robust` as it was when the session started, like the core: changing it later waits for the next start. */
+    private var lRobust = false
+
     private fun windowS(): Int {
         val stored = settings["listen.window_s"] as Int
-        return if (settings["listen.robust"] == true) maxOf(stored, 20) else stored
+        val robust = if (lState == "idle") settings["listen.robust"] == true else lRobust
+        return if (robust) maxOf(stored, 20) else stored
     }
 
     private fun listenJson(): JSONObject {
@@ -578,6 +582,7 @@ class FakeCoreApi(
             if (!recordAudio) return err("E_PERMISSION")
             if (tracks.values.none { it.status == "compiled" }) return err("E_INDEX_EMPTY")
             if (lState != "idle") return ok(listenJson())
+            lRobust = settings["listen.robust"] == true
             lState = "preparing"; lSince = now(); lListened = 0; lConfidence = 0f; lPauseLeft = null; lNow = null; interruptedListen = false
         }
         publishListen()
