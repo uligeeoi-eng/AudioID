@@ -294,7 +294,7 @@ private fun CustomTuning(s: SettingsState, vm: SettingsViewModel) {
     ) { vm.set(SettingKeys.CUSTOM_RATIO_X10, it) }
     val span = s.range(SettingKeys.CUSTOM_MIN_SPAN_MS, 500, 8000)
     SliderRow(
-        stringResource(R.string.custom_span), s.int(SettingKeys.CUSTOM_MIN_SPAN_MS, 3000), span.min, span.max,
+        stringResource(R.string.custom_span), s.int(SettingKeys.CUSTOM_MIN_SPAN_MS, 2000), span.min, span.max,
         stringResource(R.string.unit_ms), step = CUSTOM_SPAN_STEP_MS,
     ) { vm.set(SettingKeys.CUSTOM_MIN_SPAN_MS, it) }
     val buckets = s.range(SettingKeys.CUSTOM_MIN_BUCKETS, 1, 8)

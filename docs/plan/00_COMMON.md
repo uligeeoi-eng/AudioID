@@ -289,7 +289,7 @@ CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);   -- знач
 | `listen.custom.eval_ms` | int | 500 | 23–2000 | Інтервал оцінки в `custom`, мс аудіо; не менше одного кадру (≈ 23 мс) |
 | `listen.custom.min_votes` | int | 14 | 4–80 | `min_votes` у `custom` |
 | `listen.custom.ratio_x10` | int | 25 | 10–60 | `ratio` у `custom`, десяті (25 = 2,5×) |
-| `listen.custom.min_span_ms` | int | 3000 | 500–8000 | `min_span_ms` у `custom` |
+| `listen.custom.min_span_ms` | int | 2000 | 500–8000 | `min_span_ms` у `custom` |
 | `listen.custom.min_buckets` | int | 3 | 1–8 | `min_buckets` у `custom` |
 | `listen.custom.confirmations` | int | 2 | 1–5 | `confirmations` у `custom` (межі пресетів §8.4 діють лише для пресетів) |
 | `listen.threads` | int | 1 | 1…`min(4, ядра CPU)`; `low_ram` — 1 | Потоки голосування під час слухання |
