@@ -69,7 +69,7 @@ pub const MAX_SLOTS: usize = 65_535;
 pub const ZONE_DT_EARLY: u32 = 24; pub const FAN_OUT_EARLY: usize = 3;   // лише Query, §5.1
 pub const ROBUST_PEAK_NB_F: usize = 10;   pub const ROBUST_PEAK_NB_T: usize = 8;    // `listen.robust`: щільніші піки запиту
 pub const ROBUST_PEAK_FLOOR_DB: f32 = 8.0; pub const ROBUST_FAN_OUT_QUERY: usize = 12; pub const ROBUST_FAN_OUT_EARLY: usize = 5;  // лише Query; бібліотеку не чіпають, `ALGO_VERSION` не змінюють (DECISIONS_LOG I-48)
-pub const fn eval_interval_ms(s) -> u32;  // strict 1000, balanced/sensitive 500; custom — з `Custom::eval_ms` (23…2000)
+pub const fn eval_interval_ms(s) -> u32;  // усі три пресети 500 (DECISIONS_LOG I-49); custom — з `Custom::eval_ms` (23…2000)
 pub const EVAL_MS_MIN: u32 = 23; pub const EVAL_MS_MAX: u32 = 2000;   // один кадр відбитка; частіше оцінювати марно
 pub const MIN_LISTEN_MS: u32 = 3000;
 ```
@@ -217,12 +217,13 @@ accept_candidate = V1 ≥ min_votes && V1 ≥ ratio·max(V2,3) && span_ms ≥ mi
 ### 8.3a Кроки оцінки, шарди й потоки
 `ListenEngine::push` ділить блок мікрофона (100 мс) на частини завдовжки в один інтервал оцінки (не менше кадру, 1024 семпли) і оцінює між частинами; після збігу решта блока відкидається. Голоси матчера розкладені на 4 шарди за `slot % 4` (кількість шардів фіксована, тому результат не залежить від числа потоків): часовий розмах переможця читається лише з його шарда, а підрахунок найкращого зсуву по слотах іде паралельно на `listen.threads` потоках (`std::thread::scope`, не більше 4), коли голосів ≥ 20 000; збій запуску потоку → один потік. `listen.sensitivity = custom` бере `Custom { eval_ms, preset }` з налаштувань `listen.custom.*`.
 
-### 8.4 Пресети (початкові; калібруються в Stage 1; межі допустимих змін обов'язкові)
-| preset | min_votes | ratio | min_span_ms | min_buckets | confirmations |
-|---|---|---|---|---|---|
-| strict | 20 | 3.0 | 4000 | 4 | 3 |
-| balanced | 14 | 2.5 | 3000 | 3 | 2 |
-| sensitive | 10 | 2.0 | 2000 | 2 | 2 |
+### 8.4 Пресети (калібровані на синтетиці, DECISIONS_LOG I-49; на справжній музиці — BL-01; межі допустимих змін обов'язкові)
+| preset | min_votes | ratio | min_span_ms | min_buckets | confirmations | інтервал оцінки |
+|---|---|---|---|---|---|---|
+| strict | 20 | 3.0 | 2000 | 3 | 3 | 500 мс |
+| balanced | 14 | 2.5 | 2000 | 3 | 2 | 500 мс |
+| sensitive | 10 | 2.0 | 2000 | 2 | 2 | 500 мс |
+`min_votes` і `ratio` задають межу хибних збігів і не знижуються без нового виміру на чужому звуці; `min_span_ms`, `min_buckets`, `confirmations` та інтервал оцінки впливають лише на затримку.
 Межі калібрування: `min_votes ∈ [8,40]`, `ratio ∈ [1.5,4.0]`, `min_span_ms ∈ [1500,6000]`, `confirmations ∈ {1,2,3}`; для `balanced` та `strict` `confirmations ≥ 2` **завжди**. Мета: `balanced` ≤ 1 хибне/24 год (00 §14).
 
 ### 8.5 Позиція й результат

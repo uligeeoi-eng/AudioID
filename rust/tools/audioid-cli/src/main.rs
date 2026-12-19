@@ -13,6 +13,7 @@ mod degrade;
 mod lib_engine;
 mod misc;
 mod sim;
+mod trace;
 
 use std::path::PathBuf;
 
@@ -68,6 +69,12 @@ enum Cmd {
         lib: PathBuf,
         #[command(flatten)]
         sim: sim::SimFlags,
+        /// Record what the matcher sees (see `trace.rs`), in independent segments
+        #[arg(long)]
+        trace: Option<PathBuf>,
+        /// Length of one traced segment in seconds
+        #[arg(long, default_value_t = 60)]
+        trace_seg_s: u32,
         #[arg(required = true)]
         negatives: Vec<PathBuf>,
     },
@@ -147,8 +154,10 @@ fn main() -> Result<()> {
         Cmd::EvalFp {
             lib,
             sim,
+            trace,
+            trace_seg_s,
             negatives,
-        } => sim::eval_fp(&lib, &negatives, &sim),
+        } => sim::eval_fp(&lib, &negatives, &sim, trace.as_deref(), trace_seg_s),
         Cmd::Bench { lib, robust } => misc::bench(&lib, robust),
         Cmd::BenchEval { lib } => misc::bench_eval(&lib),
         Cmd::Index {

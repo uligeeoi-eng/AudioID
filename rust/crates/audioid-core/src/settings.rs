@@ -80,7 +80,7 @@ const DEFS: &[(&str, Kind)] = &[
     (
         "listen.custom.min_span_ms",
         Kind::Int {
-            def: 3000,
+            def: 2000,
             min: 500,
             max: 8000,
         },
