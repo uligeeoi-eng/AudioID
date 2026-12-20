@@ -145,10 +145,16 @@ pub struct Preset {
 /// calibrated for the false-match rate; `min_span_ms`, `min_buckets`, the confirmations and the
 /// interval only set how soon a true candidate is accepted, and were tuned for speed with the same
 /// candidates and no loss of recall (I-49).
+///
+/// I-50 searched all six numbers together for every mode under the rule "no more false candidates,
+/// and none that last as long as the confirmation needs, than the previous preset". Only `strict`
+/// gained: its `min_votes` 20 -> 16 (ratio 3.0 already blocks the false candidates between 16 and
+/// 20 votes). `balanced` and `sensitive` are already at the optimum; lowering `balanced`
+/// `min_votes` below 14 admits a false candidate on a 939-track library, so it stays.
 pub const fn preset(s: Sensitivity) -> Preset {
     match s {
         Sensitivity::Strict => Preset {
-            min_votes: 20,
+            min_votes: 16,
             ratio: 3.0,
             min_span_ms: 2000,
             min_buckets: 3,
