@@ -94,12 +94,12 @@ impl Sensitivity {
     }
 }
 
-/// How often the matcher is evaluated, in ms of audio. `strict` keeps the longer interval so that
-/// its confirmations stay a full second apart.
+/// How often the matcher is evaluated, in ms of audio. 500 ms for every preset: a shorter interval
+/// lets one borderline candidate confirm itself within a fraction of a second (more false matches
+/// on the same thresholds), a longer one only delays the answer (calibration of 2026-12-19, I-49).
 pub const fn eval_interval_ms(s: Sensitivity) -> u32 {
     match s {
-        Sensitivity::Strict => 1000,
-        Sensitivity::Balanced | Sensitivity::Sensitive => 500,
+        Sensitivity::Strict | Sensitivity::Balanced | Sensitivity::Sensitive => 500,
         // Placeholder: `Custom` takes its interval from `Custom::eval_ms`.
         Sensitivity::Custom => 500,
     }
@@ -140,19 +140,30 @@ pub struct Preset {
 /// Initial presets. Calibration bounds (02 §8.4): `min_votes ∈ [8,40]`, `ratio ∈ [1.5,4.0]`,
 /// `min_span_ms ∈ [1500,6000]`, `confirmations ∈ {1,2,3}`; for `balanced` and `strict`
 /// `confirmations >= 2` ALWAYS.
+///
+/// `min_votes` and `ratio` decide which candidates can be false matches at all, so they stay as
+/// calibrated for the false-match rate; `min_span_ms`, `min_buckets`, the confirmations and the
+/// interval only set how soon a true candidate is accepted, and were tuned for speed with the same
+/// candidates and no loss of recall (I-49).
+///
+/// I-50 searched all six numbers together for every mode under the rule "no more false candidates,
+/// and none that last as long as the confirmation needs, than the previous preset". Only `strict`
+/// gained: its `min_votes` 20 -> 16 (ratio 3.0 already blocks the false candidates between 16 and
+/// 20 votes). `balanced` and `sensitive` are already at the optimum; lowering `balanced`
+/// `min_votes` below 14 admits a false candidate on a 939-track library, so it stays.
 pub const fn preset(s: Sensitivity) -> Preset {
     match s {
         Sensitivity::Strict => Preset {
-            min_votes: 20,
+            min_votes: 16,
             ratio: 3.0,
-            min_span_ms: 4000,
-            min_buckets: 4,
+            min_span_ms: 2000,
+            min_buckets: 3,
             confirmations: 3,
         },
         Sensitivity::Balanced => Preset {
             min_votes: 14,
             ratio: 2.5,
-            min_span_ms: 3000,
+            min_span_ms: 2000,
             min_buckets: 3,
             confirmations: 2,
         },
@@ -167,7 +178,7 @@ pub const fn preset(s: Sensitivity) -> Preset {
         Sensitivity::Custom => Preset {
             min_votes: 14,
             ratio: 2.5,
-            min_span_ms: 3000,
+            min_span_ms: 2000,
             min_buckets: 3,
             confirmations: 2,
         },

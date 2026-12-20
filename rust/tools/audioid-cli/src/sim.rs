@@ -11,7 +11,7 @@ use audioid_core::engine::listen::{
     Directive, ListenEngine, ListenMsg, ListenSettings, MatchAccepted, Phase,
 };
 use audioid_core::index::PostingSource;
-use audioid_core::params::{preset, Custom, Sensitivity, MIC_RATE};
+use audioid_core::params::{preset, Custom, Preset, Sensitivity, MIC_RATE};
 use audioid_core::synth::Lcg;
 use audioid_core::util::Shared;
 use crossbeam_channel::{unbounded, Receiver};
@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use crate::audio::{expand_inputs, load, Audio};
 use crate::degrade::{self, Degrade};
 use crate::lib_engine::Lib;
+use crate::trace::Tracer;
 
 const CHUNK: usize = (MIC_RATE / 10) as usize; // 100 ms, like the Android recorder
 
@@ -40,6 +41,18 @@ pub struct SimFlags {
     /// Evaluation interval in ms (23..=2000): switches to `custom` with the thresholds of `--sensitivity`
     #[arg(long)]
     pub eval_ms: Option<u32>,
+    /// Matcher thresholds (4..=80, 1.0..=6.0, 500..=8000, 1..=8, 1..=5): each one switches to
+    /// `custom` and overrides that value of `--sensitivity`, so presets can be compared on a grid
+    #[arg(long)]
+    pub min_votes: Option<u32>,
+    #[arg(long)]
+    pub ratio: Option<f32>,
+    #[arg(long)]
+    pub min_span_ms: Option<u32>,
+    #[arg(long)]
+    pub min_buckets: Option<u32>,
+    #[arg(long)]
+    pub confirmations: Option<u32>,
     /// Voting threads (1..=4)
     #[arg(long, default_value_t = 1)]
     pub threads: u32,
@@ -62,10 +75,25 @@ impl SimFlags {
             robust: self.robust,
             ..ListenSettings::default()
         };
-        if let Some(eval_ms) = self.eval_ms {
+        let overridden = self.eval_ms.is_some()
+            || self.min_votes.is_some()
+            || self.ratio.is_some()
+            || self.min_span_ms.is_some()
+            || self.min_buckets.is_some()
+            || self.confirmations.is_some();
+        if overridden {
+            let base = preset(sensitivity);
             settings.custom = Custom {
-                eval_ms,
-                preset: preset(sensitivity),
+                eval_ms: self
+                    .eval_ms
+                    .unwrap_or_else(|| audioid_core::params::eval_interval_ms(sensitivity)),
+                preset: Preset {
+                    min_votes: self.min_votes.unwrap_or(base.min_votes),
+                    ratio: self.ratio.unwrap_or(base.ratio),
+                    min_span_ms: self.min_span_ms.unwrap_or(base.min_span_ms),
+                    min_buckets: self.min_buckets.unwrap_or(base.min_buckets),
+                    confirmations: self.confirmations.unwrap_or(base.confirmations),
+                },
             };
             settings.sensitivity = Sensitivity::Custom;
         }
@@ -258,6 +286,12 @@ pub struct EvalArgs {
     pub grid: Option<PathBuf>,
     #[arg(long)]
     pub report: Option<PathBuf>,
+    /// Record what the matcher sees for every clip (see `trace.rs`) and replay thresholds offline
+    #[arg(long)]
+    pub trace: Option<PathBuf>,
+    /// With `--trace`: skip the engine run and the table
+    #[arg(long)]
+    pub trace_only: bool,
     #[command(flatten)]
     pub sim: SimFlags,
 }
@@ -283,6 +317,16 @@ pub fn eval(a: &EvalArgs) -> Result<()> {
     let mut settings = a.sim.settings()?;
     settings.pause_s = 0;
     let (index, names) = lib.index_snapshot()?;
+    let mut tracer = match &a.trace {
+        Some(p) => Some(Tracer::create(
+            p,
+            index.clone(),
+            settings.energy_gate,
+            settings.robust,
+            settings.window_frames(),
+        )?),
+        None => None,
+    };
 
     let grid: Vec<Degrade> = match &a.grid {
         Some(p) => serde_json::from_slice(&std::fs::read(p)?)
@@ -300,7 +344,7 @@ pub fn eval(a: &EvalArgs) -> Result<()> {
         "{:<20} {:>7} {:>9} {:>9} {:>6} {:>8} {:>8}",
         "condition", "queries", "in-window", "in-clip", "wrong", "median", "p95"
     );
-    for cond in &grid {
+    for (cond_idx, cond) in grid.iter().enumerate() {
         let ir: Option<Vec<f32>> = match &cond.ir {
             Some(path) => Some(load(Path::new(path))?.at_rate(MIC_RATE)?),
             None => None,
@@ -337,6 +381,12 @@ pub fn eval(a: &EvalArgs) -> Result<()> {
                 &mut rng,
             )?;
 
+            if let Some(t) = tracer.as_mut() {
+                t.record(cond_idx as u32, meta.id, &clip)?;
+                if a.trace_only {
+                    continue;
+                }
+            }
             let mut sim = Sim::with_index(index.clone(), names.clone(), settings.clone())?;
             let mut first: Option<(f64, MatchAccepted)> = None;
             sim.play(
@@ -383,6 +433,9 @@ pub fn eval(a: &EvalArgs) -> Result<()> {
         );
         reports.push(r);
     }
+    if let Some(t) = tracer {
+        t.finish()?;
+    }
     if let Some(p) = &a.report {
         std::fs::write(p, serde_json::to_vec_pretty(&reports)?)?;
         println!("report written to {}", p.display());
@@ -390,7 +443,13 @@ pub fn eval(a: &EvalArgs) -> Result<()> {
     Ok(())
 }
 
-pub fn eval_fp(lib_root: &Path, negatives: &[PathBuf], flags: &SimFlags) -> Result<()> {
+pub fn eval_fp(
+    lib_root: &Path,
+    negatives: &[PathBuf],
+    flags: &SimFlags,
+    trace: Option<&Path>,
+    trace_seg_s: u32,
+) -> Result<()> {
     let lib = Lib::open(lib_root)?;
     let mut settings = flags.settings()?;
     settings.pause_s = 0;
@@ -401,6 +460,16 @@ pub fn eval_fp(lib_root: &Path, negatives: &[PathBuf], flags: &SimFlags) -> Resu
     if files.is_empty() {
         bail!("no negative audio found");
     }
+    let mut tracer = match trace {
+        Some(p) => Some(Tracer::create(
+            p,
+            index.clone(),
+            settings.energy_gate,
+            settings.robust,
+            settings.window_frames(),
+        )?),
+        None => None,
+    };
     let (mut hours, mut false_matches) = (0.0f64, 0usize);
     for f in &files {
         let Audio { samples, rate } = load(f)?;
@@ -409,6 +478,14 @@ pub fn eval_fp(lib_root: &Path, negatives: &[PathBuf], flags: &SimFlags) -> Resu
         } else {
             crate::audio::resample(&samples, rate, MIC_RATE)?
         };
+        if let Some(t) = tracer.as_mut() {
+            // Each segment starts from an empty matcher, so segments are independent trials.
+            for seg in x.chunks((trace_seg_s.max(4) as usize) * MIC_RATE as usize) {
+                if seg.len() >= 4 * MIC_RATE as usize {
+                    t.record(0, -1, seg)?;
+                }
+            }
+        }
         let mut sim = Sim::with_index(index.clone(), names.clone(), settings.clone())?;
         let mut hits = 0usize;
         sim.play(
@@ -429,6 +506,9 @@ pub fn eval_fp(lib_root: &Path, negatives: &[PathBuf], flags: &SimFlags) -> Resu
         );
         hours += x.len() as f64 / MIC_RATE as f64 / 3600.0;
         false_matches += hits;
+    }
+    if let Some(t) = tracer {
+        t.finish()?;
     }
     println!(
         "{false_matches} false match(es) in {hours:.2} h of negative audio ({:.2}/h)",

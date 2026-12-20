@@ -1232,6 +1232,6 @@ mod tests {
             sensitivity: Sensitivity::Strict,
             ..ListenSettings::default()
         };
-        assert_eq!(strict.tuning(), (preset(Sensitivity::Strict), 1000));
+        assert_eq!(strict.tuning(), (preset(Sensitivity::Strict), 500));
     }
 }

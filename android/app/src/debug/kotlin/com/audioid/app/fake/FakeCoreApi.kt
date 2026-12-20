@@ -57,7 +57,7 @@ class FakeCoreApi(
         "listen.window_s" to 10, "listen.pause_s" to 5, "listen.sensitivity" to "balanced", "listen.repeat_guard" to true,
         "listen.repeat_min_gap_s" to 15, "listen.energy_gate" to true, "listen.robust" to false, "listen.auto_stop_min" to 0,
         "memory.limit_mb" to 0, "listen.index_ram_mb" to 0, "listen.threads" to 1, "listen.custom.eval_ms" to 500,
-        "listen.custom.min_votes" to 14, "listen.custom.ratio_x10" to 25, "listen.custom.min_span_ms" to 3000, "listen.custom.min_buckets" to 3,
+        "listen.custom.min_votes" to 14, "listen.custom.ratio_x10" to 25, "listen.custom.min_span_ms" to 2000, "listen.custom.min_buckets" to 3,
         "listen.custom.confirmations" to 2, "compile.concurrency" to 1, "compile.only_charging" to false, "compile.auto_dup_scan" to true,
         "notify.on_recognition" to true, "notify.on_compile_done" to false, "history.max_rows" to 5000, "ui.theme" to "system",
     )
